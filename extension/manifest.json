@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Filing Cabinet Form Filler",
+  "version": "1.0.0",
+  "description": "Fills web forms from your Private Filing Cabinet on this computer. Nothing is sent anywhere else.",
+  "minimum_chrome_version": "102",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4dBEyAI1prvLyNQWm7oy4KzEdmkdvSJ0wxF//6SobAAFE7BUuh/YdxmYeAm8QN7PvnDZhaT4cnQNesr1aVdE6NVPAxgNnQ2hB3uYSRrTCuMgho/qY8L2mjogS8u4wDjoZw50dxDys3ckUJ2wDFggpmC1wD9BqUWOT6kM8ayjDFVHIEsCrtId0gHkRaYH1c3iQu3lBCs/YuC0pa69cm6h1etG28rgxeg6VIovVyKEneHZbHvpxSiyfdMaoxI7zPwtyZwaM/FOCFmHZJwNvPCIoQxTu54dh25BghWyzjdrR9tzeBRk2FT87gHRGnQjZuDSvqAP/baQUl9LZU2tSymGGQIDAQAB",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1:5000/*"],
+  "action": { "default_title": "Fill this form", "default_popup": "popup.html" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+F" } }
+  }
+}

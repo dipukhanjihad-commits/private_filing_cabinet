@@ -1,0 +1,20 @@
+:root { color-scheme: light dark; --bg: #fff; --text: #1b2626; --muted: #566767; --line: #d5dcdc; --accent: #285e61; --accent-text: #fff; --bad: #a32a2a; }
+@media (prefers-color-scheme: dark) { :root { --bg: #1c2525; --text: #e4ebeb; --muted: #9db0b0; --line: #364444; --accent: #7cc4c6; --accent-text: #0e1b1b; --bad: #f29a9a; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { width: 440px; margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px 4px; font-size: 15px; }
+p { margin: 0; padding: 2px 14px 8px; color: var(--muted); overflow-wrap: anywhere; }
+p.bad { color: var(--bad); }
+select { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 4px; max-width: 100%; }
+#fields { max-height: 370px; overflow-y: auto; border-top: 1px solid var(--line); }
+.field { display: grid; grid-template-columns: 18px 1fr 190px; gap: 8px; align-items: center; padding: 7px 14px; border-bottom: 1px solid var(--line); }
+.field > div { min-width: 0; }
+.name, .value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.value { color: var(--muted); font-size: 12px; }
+.value.bad { color: var(--bad); }
+.field select { width: 100%; }
+footer { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; }
+button { font: inherit; font-weight: 600; padding: 7px 16px; border: 0; border-radius: 6px; background: var(--accent); color: var(--accent-text); cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

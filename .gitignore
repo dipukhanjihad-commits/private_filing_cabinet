@@ -11,3 +11,15 @@ build
 .cache
 .DS_Store
 Thumbs.db
+
+# Private data: never commit (this repo is public)
+cabinet.db
+cabinet.db-*
+storage/
+records.json
+records.json.tmp
+*.zip
+
+# OCR language data (downloaded, see README)
+tessdata/
+*.log

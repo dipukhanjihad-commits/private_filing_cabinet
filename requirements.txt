@@ -1,0 +1,6 @@
+Flask>=2.3
+Pillow>=10.0
+pytesseract>=0.3.10
+pypdfium2>=4.30
+
+# System dependency (not installable with pip): Tesseract OCR. See README.md.

@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Private Filing Cabinet</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='2' y='1' width='12' height='14' rx='1.5' fill='%23285e61'/><path d='M4 4h8M4 8h8M4 12h8' stroke='white' stroke-width='1.4'/></svg>">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f3f5f5; --panel: #ffffff; --line: #d5dcdc; --text: #1b2626; --muted: #566767;
+  --accent: #285e61; --accent-text: #ffffff; --accent-soft: #e1eeee;
+  --danger: #a32a2a; --danger-soft: #fae5e5; --warn: #7d5200; --warn-soft: #fbefd3;
+  --radius: 8px; --gap: 16px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131a1a; --panel: #1c2525; --line: #364444; --text: #e4ebeb; --muted: #9db0b0;
+    --accent: #7cc4c6; --accent-text: #0e1b1b; --accent-soft: #24393a;
+    --danger: #f29a9a; --danger-soft: #402323; --warn: #efc570; --warn-soft: #3b301a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+[hidden] { display: none !important; }
+header { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.bar { max-width: 1240px; margin: 0 auto; padding: 0 20px; display: flex; align-items: center; gap: 4px 24px; flex-wrap: wrap; }
+h1 { font-size: 17px; margin: 14px 0; }
+h2 { font-size: 17px; margin: 0; overflow-wrap: anywhere; }
+h3 { font-size: 15px; margin: 0 0 10px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+nav { display: flex; gap: 4px; flex: 1; align-self: stretch; }
+nav button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--muted); padding: 12px; }
+nav button[aria-selected=true] { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+main { max-width: 1240px; margin: 0 auto; padding: 20px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; margin-bottom: var(--gap); }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.row h3 { margin: 0; }
+.spread { justify-content: space-between; }
+.end { justify-content: flex-end; margin-top: 16px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+button, .button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; text-decoration: none; }
+button:hover, .button:hover { border-color: var(--accent); }
+button:disabled { opacity: .55; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+button.danger { color: var(--danger); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input, select, textarea { font: inherit; width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+input[type=checkbox] { width: auto; }
+textarea { resize: vertical; min-height: 70px; }
+label { display: block; font-size: 13px; color: var(--muted); }
+label > input:not([type=checkbox]), label > select, label > textarea { margin-top: 3px; font-size: 15px; }
+.check { display: inline-flex; gap: 6px; align-items: center; }
+.auto { width: auto; }
+.grow { flex: 1 1 220px; width: auto; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px var(--gap); }
+.wide { grid-column: 1 / -1; }
+.dropzone { border: 2px dashed var(--line); border-radius: var(--radius); padding: 30px; text-align: center; width: 100%; display: block; margin-bottom: var(--gap); }
+.dropzone.over, .dropzone:hover { border-color: var(--accent); background: var(--accent-soft); }
+.queue { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+.queue button { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue button[aria-current=true] { border-color: var(--accent); background: var(--accent-soft); }
+.previews { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); margin: 14px 0; }
+.previews > div { border: 1px solid var(--line); border-radius: 6px; background: var(--bg); height: 520px; overflow: auto; display: grid; place-items: center; }
+.previews img { max-width: 100%; max-height: 510px; display: block; }
+.previews iframe { width: 100%; height: 100%; border: 0; }
+.ocr { min-height: 170px; margin-top: 10px; font-family: Consolas, "Nirmala UI", monospace; font-size: 14px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font-size: 13px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+td a { color: var(--accent); }
+td .row { flex-wrap: nowrap; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.badge.expired { background: var(--danger-soft); color: var(--danger); }
+.badge.soon { background: var(--warn-soft); color: var(--warn); }
+.notice { background: var(--warn-soft); color: var(--warn); border-radius: 6px; padding: 9px 12px; margin: 12px 0 0; }
+.add-form { margin-top: 14px; }
+.facts { margin-bottom: 22px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.fact { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.fact .check { padding-bottom: 9px; }
+.extra { display: grid; grid-template-columns: 1fr 1.6fr auto auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+#toasts { position: fixed; right: 18px; bottom: 18px; display: grid; gap: 8px; z-index: 20; max-width: min(420px, 90vw); }
+.toast { padding: 11px 16px; border-radius: 6px; background: var(--accent); color: var(--accent-text); box-shadow: 0 3px 12px #0004; overflow-wrap: anywhere; }
+.toast.error { background: var(--danger); color: var(--panel); }
+dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); max-width: 480px; padding: 22px; }
+dialog::backdrop { background: #0007; }
+@media (max-width: 760px) {
+  nav { flex-basis: 100%; order: 3; overflow-x: auto; }
+  .previews { grid-template-columns: 1fr; }
+  .previews > div { height: 380px; }
+  .extra { grid-template-columns: 1fr 1fr; }
+}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <h1>Private Filing Cabinet</h1>
+  <nav role="tablist">
+    <button role="tab" data-tab="upload" aria-selected="true">Upload</button>
+    <button role="tab" data-tab="library" aria-selected="false">Library</button>
+    <button role="tab" data-tab="profile" aria-selected="false">Profile</button>
+    <button role="tab" data-tab="vocabulary" aria-selected="false">Vocabulary</button>
+  </nav>
+  <button id="quit">Quit</button>
+</div></header>
+
+<main>
+<section id="tab-upload">
+  <button class="dropzone" id="dropzone"><strong>Drop files here or click to choose</strong><br>
+    <span class="muted">PDF, JPG or PNG, up to 64 MB each. You can add many at once.</span></button>
+  <input type="file" id="file-input" accept=".pdf,.jpg,.jpeg,.png" multiple hidden>
+  <div class="panel" id="queue-panel" hidden>
+    <strong id="queue-title"></strong> <span class="muted small">Nothing is filed until you approve it.</span>
+    <div class="queue" id="queue"></div>
+  </div>
+
+  <div class="panel" id="workspace" hidden>
+    <div class="row spread">
+      <div><h2 id="ws-title"></h2><span class="badge" id="ws-badge"></span></div>
+      <div class="row">
+        <button id="replace" hidden>Replace file</button>
+        <input type="file" id="replace-input" accept=".pdf,.jpg,.jpeg,.png" hidden>
+        <button class="danger cancel"></button>
+      </div>
+    </div>
+    <div class="previews">
+      <div><img id="preview-image" alt="Image of the current page"></div>
+      <div><iframe id="preview-pdf" title="PDF preview"></iframe></div>
+    </div>
+    <div class="row">
+      <button data-rotate="90">⟳ CW</button><button data-rotate="-90">⟲ CCW</button><button data-rotate="180">↻ 180°</button>
+      <span class="row" id="pager" hidden><button id="page-prev" aria-label="Previous page">‹</button>
+        <span id="page-label"></span><button id="page-next" aria-label="Next page">›</button></span>
+      <span class="muted small" id="rotate-note" hidden>Rotate and Replace change the saved file right away.</span>
+    </div>
+    <hr>
+    <div class="row">
+      <h3>Text (OCR)</h3>
+      <select id="ocr-lang" class="auto" aria-label="OCR language"></select>
+      <button id="run-ocr">Run OCR</button><span class="muted small" id="ocr-status"></span>
+    </div>
+    <textarea id="ocr-text" class="ocr" aria-label="OCR text" placeholder="Run OCR, then correct the text here."></textarea>
+    <hr>
+    <h3>Details</h3>
+    <form id="meta-form" class="grid" autocomplete="off">
+      <label>Document type<select name="doc_type"></select></label>
+      <label><span id="variant-label">Variant</span><input name="variant" maxlength="100" placeholder="2025-01, Employer A"></label>
+      <label>Person<select name="person"></select></label>
+      <label>Attestation<select name="attestation"></select></label>
+      <label>Issue date<input type="date" name="issue_date"></label>
+      <label>Expiry date<input type="date" name="expiry_date"></label>
+      <label>Issuing authority<input name="issuing_authority"></label>
+      <label>Issuing country<input name="issuing_country"></label>
+      <label>Target kind<select name="target_kind"></select></label>
+      <label>Target name<input name="target_name"></label>
+      <label>Tags, separated by commas<input name="tags"></label>
+      <div class="wide grid" id="custom-inputs"></div>
+      <label>Reference numbers, one "key = value" per line<textarea name="reference_numbers" placeholder="passport number = A1234567"></textarea></label>
+      <label>Scores, one "key = value" per line<textarea name="scores" placeholder="GPA = 3.85"></textarea></label>
+      <label>Notes<textarea name="notes"></textarea></label>
+    </form>
+    <div class="row end"><button class="danger cancel"></button><button class="primary" id="save"></button></div>
+  </div>
+</section>
+
+<section id="tab-library" hidden>
+  <div class="panel">
+    <div class="row">
+      <input id="search" type="search" class="grow" placeholder="Search names, numbers, tags, notes and document text" aria-label="Search">
+      <select id="filter-type" class="auto" aria-label="Type"></select>
+      <select id="filter-person" class="auto" aria-label="Person"></select>
+      <select id="filter-attestation" class="auto" aria-label="Attestation"></select>
+      <label class="check"><input type="checkbox" id="filter-expiry"> Expired or expiring</label>
+      <a class="button" href="/export/json">Export JSON</a><a class="button" href="/export/zip">Export ZIP</a>
+    </div>
+    <p class="notice" id="expiry-notice" hidden></p>
+  </div>
+  <div class="panel scroll">
+    <table id="library"><thead><tr><th>Type</th><th>Variant</th><th>Person</th><th>Attestation</th><th>Date</th><th>Files</th><th></th></tr></thead><tbody></tbody></table>
+    <p class="muted" id="library-empty" hidden></p>
+  </div>
+</section>
+
+<section id="tab-profile" hidden>
+  <div class="panel">
+    <div class="row spread">
+      <div class="row"><h2>Details for filling forms</h2><select id="profile-person" class="auto" aria-label="Person"></select></div>
+      <button class="primary" id="save-profile">Save profile</button>
+    </div>
+    <p class="muted">The browser extension fills forms from this page. Numbers, scores and dates on saved documents are added automatically.
+      Tick <strong>Private</strong> to hide a value from AI assistants. The extension can still fill it.</p>
+    <form id="profile-form" autocomplete="off"></form>
+    <h3>Other details</h3>
+    <div id="extras"></div>
+    <button id="add-extra">Add a detail</button>
+  </div>
+</section>
+
+<section id="tab-vocabulary" hidden>
+  <div class="panel scroll">
+    <h3>Document types</h3>
+    <table id="types"><thead><tr><th>Key</th><th>Label</th><th>Category</th><th>Needs variant</th><th></th></tr></thead><tbody></tbody></table>
+    <form id="add-type" class="row add-form">
+      <input name="key" class="auto" placeholder="Key, e.g. rental_agreement" aria-label="Key" required>
+      <input name="label" class="auto" placeholder="Label" aria-label="Label" required>
+      <select name="category" class="auto" aria-label="Category"></select>
+      <label class="check"><input type="checkbox" name="multi_variant"> Needs variant</label>
+      <button class="primary">Add type</button>
+    </form>
+  </div>
+  <div class="panel scroll">
+    <h3>Custom fields</h3>
+    <table id="fields"><thead><tr><th>Name</th><th>Type</th><th>Options</th><th></th></tr></thead><tbody></tbody></table>
+    <form id="add-field" class="row add-form">
+      <input name="name" class="auto" placeholder="Name" aria-label="Name" required>
+      <select name="type" class="auto" aria-label="Type"><option>string</option><option>number</option><option>date</option><option>enum</option><option>bool</option></select>
+      <input name="options" class="grow" placeholder="Options, separated by commas" aria-label="Options" hidden>
+      <button class="primary">Add field</button>
+    </form>
+  </div>
+  <div class="panel">
+    <h3>People</h3>
+    <div class="queue" id="people"></div>
+    <form id="add-person" class="row add-form">
+      <input name="name" class="auto" placeholder="Name, e.g. Rahim" aria-label="Person's name" maxlength="40" required><button class="primary">Add person</button>
+    </form>
+  </div>
+</section>
+</main>
+
+<dialog id="delete-dialog"><form method="dialog">
+  <h3 id="delete-title"></h3>
+  <p>"Delete files too" cannot be undone. "Remove record only" keeps the files in the storage folder.</p>
+  <div class="row end">
+    <button value="">Cancel</button><button value="record">Remove record only</button><button value="files" class="danger">Delete files too</button>
+  </div>
+</form></dialog>
+<div id="toasts" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+const MAX_BYTES = 64 * 1024 * 1024;
+const $ = selector => document.querySelector(selector);
+const $$ = selector => [...document.querySelectorAll(selector)];
+const form = $("#meta-form");
+
+let meta = null;            // vocabulary from the server
+let drafts = [];            // uploaded files waiting for approval
+let current = null;         // what the workspace shows: a draft or a saved record
+const unsaved = new Map();  // what was typed for each draft while another one is open
+let savedForm = "";         // snapshots, to notice unsaved edits
+let savedProfile = "";
+
+// --- Helpers ---------------------------------------------------------------
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(c => c !== null && c !== undefined));
+  return node;
+}
+const words = key => { const s = key.replaceAll("_", " "); return s.slice(0, 1).toUpperCase() + s.slice(1); };
+const typeLabel = key => meta.doc_types.find(t => t.key === key)?.label ?? words(key);
+const splitList = text => text.split(",").map(t => t.trim()).filter(Boolean);
+
+function toast(message, isError = false) {
+  const node = el("div", { className: "toast" + (isError ? " error" : ""), textContent: message });
+  $("#toasts").append(node);
+  setTimeout(() => node.remove(), 3000);
+}
+
+async function api(url, data) {
+  const options = data === undefined ? {} : data instanceof FormData ? { method: "POST", body: data }
+    : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) };
+  let reply;
+  try { reply = await fetch(url, options); }
+  catch { throw new Error("The app is not responding. Start it again."); }
+  const result = await reply.json().catch(() => ({ error: `Unexpected reply (${reply.status})` }));
+  if (!reply.ok) throw new Error(result.error || `Request failed (${reply.status})`);
+  return result;
+}
+
+// Runs an action, disables its button meanwhile, and shows any error as a toast.
+async function run(button, action, busyText) {
+  const label = button?.textContent;
+  if (button) { button.disabled = true; if (busyText) button.textContent = busyText; }
+  try { return await action(); }
+  catch (error) { toast(error.message, true); }
+  finally { if (button) { button.disabled = false; if (busyText) button.textContent = label; } }
+}
+
+// Options are plain keys or [value, text] pairs. The chosen value is kept even if it left the list.
+function fillSelect(select, options, value, blank) {
+  const keep = value ?? select.value;
+  const pairs = options.map(o => Array.isArray(o) ? o : [o, words(o)]);
+  if (blank !== undefined) pairs.unshift(["", blank]);
+  if (keep && !pairs.some(p => p[0] === keep)) pairs.push([keep, words(keep)]);
+  select.replaceChildren(...pairs.map(([v, text]) => el("option", { value: v, textContent: text })));
+  if (keep) select.value = keep;
+}
+
+function parsePairs(text) {
+  const pairs = {};
+  for (const line of text.split("\n").filter(l => l.trim())) {
+    const at = line.indexOf("=");
+    if (at < 1) throw new Error(`Write "${line.trim()}" as key = value`);
+    pairs[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  }
+  return pairs;
+}
+const showPairs = pairs => Object.entries(pairs).map(([k, v]) => `${k} = ${v}`).join("\n");
+
+// --- Tabs ------------------------------------------------------------------
+
+function showTab(name) {
+  for (const b of $$("nav button")) b.setAttribute("aria-selected", b.dataset.tab === name);
+  for (const s of $$("main > section")) s.hidden = s.id !== `tab-${name}`;
+  if (name === "library") loadLibrary();
+  if (name === "profile" && !profileDirty()) loadProfile();
+}
+$("nav").addEventListener("click", e => e.target.dataset.tab && showTab(e.target.dataset.tab));
+
+// --- Vocabulary in every dropdown --------------------------------------------
+
+function languageName(code) {
+  const names = { eng: "English", ben: "Bangla", hin: "Hindi", ara: "Arabic", fra: "French", spa: "Spanish",
+    deu: "German", rus: "Russian", chi_sim: "Chinese (simplified)", jpn: "Japanese" };
+  return code.split("+").map(c => names[c] ?? c).join(" + ");
+}
+
+function applyMeta(next) {
+  const custom = readCustom();
+  const clean = current && JSON.stringify(formState()) === savedForm;
+  meta = next;
+  fillTypes();
+  fillSelect(form.person, meta.persons);
+  fillSelect(form.attestation, meta.attestations);
+  fillSelect(form.target_kind, meta.target_kinds, undefined, "None");
+  fillSelect($("#ocr-lang"), meta.ocr_languages.map(l => [l, languageName(l)]));
+  fillSelect($("#filter-type"), meta.doc_types.map(t => [t.key, t.label]), undefined, "All types");
+  fillSelect($("#filter-person"), meta.persons, undefined, "Everyone");
+  fillSelect($("#filter-attestation"), meta.attestations, undefined, "Any attestation");
+  fillSelect($("#profile-person"), meta.persons);
+  fillSelect($("#add-type").category, meta.categories);
+  renderCustomInputs();
+  writeCustom(custom);
+  markVariant();
+  renderVocabulary();
+  if (clean) savedForm = JSON.stringify(formState());
+}
+
+function fillTypes() {
+  const keep = form.doc_type.value;
+  form.doc_type.replaceChildren(...meta.categories.map(category => el("optgroup", { label: words(category) },
+    ...meta.doc_types.filter(t => t.category === category).map(t => el("option", { value: t.key, textContent: t.label }))))
+    .filter(group => group.children.length));
+  if (keep) setType(keep);
+}
+function setType(key) {
+  if (![...form.doc_type.options].some(o => o.value === key)) form.doc_type.append(el("option", { value: key, textContent: words(key) }));
+  form.doc_type.value = key;
+}
+function markVariant() {
+  const required = meta.doc_types.find(t => t.key === form.doc_type.value)?.multi_variant;
+  $("#variant-label").textContent = required ? "Variant (required)" : "Variant (optional)";
+}
+form.doc_type.addEventListener("change", markVariant);
+
+// --- Custom fields -----------------------------------------------------------
+
+function renderCustomInputs() {
+  $("#custom-inputs").replaceChildren(...meta.custom_fields_defined.map(field => {
+    let input;
+    if (field.type === "enum" || field.type === "bool") {
+      input = el("select");
+      fillSelect(input, field.type === "bool" ? [["true", "Yes"], ["false", "No"]] : field.options.map(o => [o, o]), undefined, "Not set");
+    } else input = el("input", { type: { number: "number", date: "date" }[field.type] ?? "text", step: "any" });
+    input.dataset.custom = field.name;
+    input.dataset.type = field.type;
+    return el("label", {}, words(field.name), input);
+  }));
+}
+function readCustom() {
+  return Object.fromEntries($$("[data-custom]").map(i =>
+    [i.dataset.custom, i.value === "" ? null : i.dataset.type === "bool" ? i.value === "true" : i.value]));
+}
+function writeCustom(values) {
+  for (const input of $$("[data-custom]")) {
+    const value = String(values[input.dataset.custom] ?? "");
+    if (value && input.tagName === "SELECT" && ![...input.options].some(o => o.value === value)) input.append(el("option", { value, textContent: value }));
+    input.value = value;
+  }
+}
+
+// --- Details form --------------------------------------------------------------
+
+const PLAIN = ["variant", "person", "attestation", "issue_date", "expiry_date", "issuing_authority", "issuing_country", "notes"];
+
+function formState() {
+  const raw = Object.fromEntries([...form.elements].filter(i => i.name).map(i => [i.name, i.value]));
+  return { raw, custom: readCustom(), text: $("#ocr-text").value, lang: $("#ocr-lang").value, ocr: current?.ocr ?? null };
+}
+function restoreState(state) {
+  for (const [name, value] of Object.entries(state.raw)) name === "doc_type" ? setType(value) : form[name].value = value;
+  writeCustom(state.custom);
+  $("#ocr-text").value = state.text;
+  $("#ocr-lang").value = state.lang;
+  current.ocr = state.ocr;
+  markVariant();
+}
+function fillForm(doc) {
+  form.reset();
+  if (doc) setType(doc.doc_type); else form.doc_type.selectedIndex = 0;
+  for (const name of PLAIN) if (form[name].tagName !== "SELECT") form[name].value = doc?.[name] ?? "";
+  fillSelect(form.person, meta.persons, doc?.person ?? "self");
+  fillSelect(form.attestation, meta.attestations, doc?.attestation ?? "original");
+  form.target_kind.value = doc?.target.kind ?? "";
+  form.target_name.value = doc?.target.name ?? "";
+  form.tags.value = doc?.tags.join(", ") ?? "";
+  form.reference_numbers.value = showPairs(doc?.reference_numbers ?? {});
+  form.scores.value = showPairs(doc?.scores ?? {});
+  writeCustom(doc?.custom ?? {});
+  $("#ocr-text").value = doc?.ocr.raw_text ?? "";
+  $("#ocr-lang").value = doc?.ocr.lang || "eng";
+  markVariant();
+}
+function payload() {
+  return {
+    ...Object.fromEntries(PLAIN.map(name => [name, form[name].value])),
+    doc_type: form.doc_type.value,
+    target: { kind: form.target_kind.value, name: form.target_name.value },
+    tags: splitList(form.tags.value),
+    reference_numbers: parsePairs(form.reference_numbers.value),
+    scores: parsePairs(form.scores.value),
+    custom: readCustom(),
+    ocr: { ...(current.ocr ?? {}), raw_text: $("#ocr-text").value },
+  };
+}
+form.addEventListener("submit", e => e.preventDefault());
+
+// --- Upload queue --------------------------------------------------------------
+
+function checkFile(file) {
+  if (!/\.(pdf|jpe?g|png)$/i.test(file.name)) throw new Error("Unsupported file type. Use PDF, JPG or PNG");
+  if (file.size > MAX_BYTES) throw new Error("File is larger than 64 MB");
+  const data = new FormData();
+  data.append("file", file);
+  return data;
+}
+async function uploadFiles(files) {
+  const title = $("#dropzone strong");
+  for (const file of files) {
+    title.textContent = `Adding ${file.name}…`;
+    try {
+      const draft = await api("/upload", checkFile(file));
+      drafts.push(draft);
+      if (current) renderQueue(); else openDraft(draft);
+    } catch (error) { toast(`${file.name}: ${error.message}`, true); }
+  }
+  title.textContent = "Drop files here or click to choose";
+}
+function renderQueue() {
+  $("#queue-panel").hidden = !drafts.length;
+  $("#queue-title").textContent = drafts.length === 1 ? "1 file waiting for review." : `${drafts.length} files waiting for review.`;
+  $("#queue").replaceChildren(...drafts.map(d => {
+    const button = el("button", { textContent: d.original_name, title: d.original_name, onclick: () => leaveWorkspace() && openDraft(d) });
+    button.setAttribute("aria-current", current?.id === d.draft_id);
+    return button;
+  }));
+}
+$("#dropzone").addEventListener("click", () => $("#file-input").click());
+$("#file-input").addEventListener("change", e => { uploadFiles([...e.target.files]); e.target.value = ""; });
+for (const type of ["dragover", "drop", "dragleave"]) document.addEventListener(type, e => {
+  if (!e.dataTransfer?.types.includes("Files")) return;
+  e.preventDefault();
+  $("#dropzone").classList.toggle("over", type === "dragover");
+  if (type === "drop") { showTab("upload"); uploadFiles([...e.dataTransfer.files]); }
+});
+
+// --- Workspace -----------------------------------------------------------------
+
+function openWorkspace(next, doc) {
+  current = next;
+  const edit = next.mode === "edit";
+  $("#workspace").hidden = false;
+  $("#replace").hidden = $("#rotate-note").hidden = !edit;
+  for (const b of $$(".cancel")) b.textContent = edit ? "Cancel" : "Discard";
+  $("#save").textContent = edit ? "Save Changes" : "Approve & Save";
+  fillForm(doc);
+  if (unsaved.has(next.id)) restoreState(unsaved.get(next.id));
+  showOcrStatus();
+  showPreviews();
+  renderQueue();
+  savedForm = JSON.stringify(formState());
+}
+function openDraft(d) {
+  openWorkspace({ mode: "draft", id: d.draft_id, title: d.original_name, nPages: d.n_pages, sourceFormat: d.source_format, page: 0, ocr: null });
+}
+function recordState(doc) {
+  return { mode: "edit", id: doc.id, title: doc.files.stem, nPages: doc.files.n_pages, sourceFormat: doc.source_format, files: doc.files, page: 0, ocr: doc.ocr };
+}
+async function openRecord(id) {
+  if (!leaveWorkspace()) return;
+  const { document: doc } = await api(`/records/${id}`);
+  openWorkspace(recordState(doc), doc);
+  showTab("upload");
+  $("#workspace").scrollIntoView();
+}
+// Drafts keep what was typed. Edits to a saved record are dropped only after asking.
+function leaveWorkspace() {
+  if (!current) return true;
+  if (current.mode === "draft") unsaved.set(current.id, formState());
+  else if (JSON.stringify(formState()) !== savedForm && !confirm("Drop the unsaved changes to this record?")) return false;
+  closeWorkspace();
+  return true;
+}
+function closeWorkspace() {
+  current = null;
+  $("#workspace").hidden = true;
+  $("#preview-pdf").src = "about:blank";
+  renderQueue();
+}
+function showPreviews() {
+  const { mode, id, page, nPages, files } = current;
+  const fresh = `?v=${Date.now()}`;
+  const stored = file => `/storage/${encodeURIComponent(file.filename)}`;
+  $("#ws-title").textContent = current.title;
+  $("#ws-badge").textContent = `${current.sourceFormat.toUpperCase()} · ${nPages} ${nPages === 1 ? "page" : "pages"}`;
+  $("#preview-image").src = (mode === "draft" ? `/draft/${id}/image/${page}` : stored(files.images[page])) + fresh;
+  $("#preview-pdf").src = (mode === "draft" ? `/draft/${id}/pdf` : stored(files.pdf)) + `${fresh}#page=${page + 1}&navpanes=0`;
+  $("#pager").hidden = nPages < 2;
+  $("#page-label").textContent = `Page ${page + 1} of ${nPages}`;
+  $("#page-prev").disabled = page === 0;
+  $("#page-next").disabled = page === nPages - 1;
+}
+function showOcrStatus() {
+  const o = current.ocr;
+  $("#ocr-status").textContent = o?.engine_used ? `${o.engine_used} · ${Math.round(o.confidence * 100)}%` : "";
+}
+$("#page-prev").addEventListener("click", () => { current.page--; showPreviews(); });
+$("#page-next").addEventListener("click", () => { current.page++; showPreviews(); });
+
+for (const button of $$("[data-rotate]")) button.addEventListener("click", () => run(button, async () => {
+  const at = current, args = { degrees: Number(button.dataset.rotate), page: at.page };
+  if (at.mode === "draft") await api("/rotate", { draft_id: at.id, ...args });
+  else at.files = (await api(`/records/${at.id}/rotate`, args)).document.files;
+  if (current === at) showPreviews();
+}));
+
+$("#run-ocr").addEventListener("click", e => run(e.target, async () => {
+  const at = current, lang = $("#ocr-lang").value;
+  const { ok, raw_text, ...details } = at.mode === "draft" ? await api("/ocr", { draft_id: at.id, lang, engine: "tesseract" })
+    : await api(`/records/${at.id}/re-ocr`, { lang });
+  if (current?.id !== at.id) {  // another file was opened while this ran
+    const kept = unsaved.get(at.id);
+    if (kept) { kept.text = raw_text; kept.ocr = details; }
+    return;
+  }
+  current.ocr = details;
+  $("#ocr-text").value = raw_text;
+  showOcrStatus();
+  if (!raw_text) toast("No text was found on the image");
+}, "Reading…"));
+
+$("#save").addEventListener("click", e => run(e.target, async () => {
+  const at = current, data = payload();
+  if (at.mode === "edit") {
+    await api(`/records/${at.id}/update`, data);
+    toast("Changes saved");
+    closeWorkspace();
+    showTab("library");
+  } else {
+    const { document: doc } = await api("/approve", { draft_id: at.id, ...data });
+    toast(`Saved as ${doc.files.stem}`);
+    forgetDraft(at.id);
+  }
+}));
+
+for (const button of $$(".cancel")) button.addEventListener("click", () => run(button, async () => {
+  if (current.mode === "edit") { if (leaveWorkspace()) showTab("library"); return; }
+  if (!confirm(`Discard ${current.title}? The uploaded copy will be deleted.`)) return;
+  const id = current.id;
+  await api("/discard", { draft_id: id });
+  forgetDraft(id);
+}));
+function forgetDraft(id) {
+  drafts = drafts.filter(d => d.draft_id !== id);
+  unsaved.delete(id);
+  closeWorkspace();
+  if (drafts.length) openDraft(drafts[0]);
+}
+
+$("#replace").addEventListener("click", () => {
+  if (confirm("Replace this record's file? The old file is deleted and cannot be restored.")) $("#replace-input").click();
+});
+$("#replace-input").addEventListener("change", e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (file) run($("#replace"), async () => {
+    const at = current;
+    const { document: doc } = await api(`/records/${at.id}/replace-file`, checkFile(file));
+    Object.assign(at, recordState(doc), { ocr: at.ocr });
+    if (current === at) showPreviews();
+    toast("File replaced. Run OCR again if the text changed");
+  }, "Replacing…");
+});
+
+// --- Library ---------------------------------------------------------------------
+
+let searchNumber = 0;
+async function loadLibrary() {
+  const query = new URLSearchParams({ q: $("#search").value, type: $("#filter-type").value, person: $("#filter-person").value, attestation: $("#filter-attestation").value });
+  const mine = ++searchNumber;
+  const result = await run(null, () => api(`/records?${query}`));
+  if (!result || mine !== searchNumber) return;  // a newer search is already running
+  const docs = result.documents.filter(d => !$("#filter-expiry").checked || (d.expiry && d.expiry.state !== "ok"));
+  $("#library tbody").replaceChildren(...docs.map(libraryRow));
+  $("#library").hidden = !docs.length;
+  $("#library-empty").hidden = docs.length > 0;
+  $("#library-empty").textContent = result.total ? "Nothing matches this search." : "No documents yet. Add some on the Upload tab.";
+  const notes = [result.expired && `${result.expired} expired`, result.expiring && `${result.expiring} expiring within 90 days`].filter(Boolean);
+  $("#expiry-notice").hidden = !notes.length;
+  $("#expiry-notice").textContent = `Documents that need attention: ${notes.join(", ")}.`;
+}
+function libraryRow(doc) {
+  const link = (file, text) => el("a", { href: `/storage/${encodeURIComponent(file.filename)}`, target: "_blank", textContent: text });
+  const { images, pdf, n_pages: count, stem } = doc.files;
+  const expiry = doc.expiry && doc.expiry.state !== "ok" ? el("span", { className: `badge ${doc.expiry.state}`,
+    textContent: doc.expiry.state === "expired" ? `expired ${doc.expiry_date}` : `expires in ${doc.expiry.days} days` }) : null;
+  return el("tr", {},
+    el("td", { textContent: typeLabel(doc.doc_type), title: stem }), el("td", { textContent: doc.variant }),
+    el("td", { textContent: words(doc.person) }), el("td", { textContent: words(doc.attestation) }),
+    el("td", {}, doc.issue_date || "No date", " ", expiry),
+    el("td", {}, link(pdf, "PDF"), " ", link(images[0], "IMG"), count > 1 ? ` ${count} pages` : null),
+    el("td", {}, el("div", { className: "row" },
+      el("button", { textContent: "Edit", onclick: e => run(e.target, () => openRecord(doc.id)) }),
+      el("button", { textContent: "Delete", className: "danger", onclick: () => askDelete(doc) }))));
+}
+function askDelete(doc) {
+  const dialog = $("#delete-dialog");
+  $("#delete-title").textContent = `Delete ${typeLabel(doc.doc_type)}${doc.variant ? ` "${doc.variant}"` : ""} (${words(doc.person)})?`;
+  dialog.returnValue = "";
+  dialog.onclose = () => dialog.returnValue && run(null, async () => {
+    const files = dialog.returnValue === "files";
+    await api(`/records/${doc.id}/delete${files ? "?delete_files=1" : ""}`, {});
+    if (current?.id === doc.id) closeWorkspace();
+    toast(files ? "Record and files deleted" : "Record removed. Its files are still in storage");
+    loadLibrary();
+  });
+  dialog.showModal();
+}
+let typing;
+$("#search").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(loadLibrary, 200); });
+for (const id of ["#filter-type", "#filter-person", "#filter-attestation", "#filter-expiry"]) $(id).addEventListener("change", loadLibrary);
+
+// --- Profile -----------------------------------------------------------------------
+
+let presets = [], profilePerson = "self";
+async function loadProfile() {
+  const result = await run(null, () => api(`/facts?person=${encodeURIComponent($("#profile-person").value)}`));
+  if (!result) return;
+  presets = result.presets;
+  profilePerson = result.person;
+  const stored = new Map(result.facts.map(f => [f.key, f]));
+  const fromDocs = new Map(result.from_documents.map(f => [f.key, f]));
+  const groups = new Map();
+  for (const p of presets) {
+    if (!groups.has(p.group)) groups.set(p.group, el("div", { className: "grid facts" }));
+    const mine = stored.get(p.key), found = mine ? null : fromDocs.get(p.key);
+    const input = el("input", { type: p.key.includes("date") ? "date" : "text", value: mine?.value ?? "" });
+    const secret = el("input", { type: "checkbox", checked: mine?.private ?? p.private });
+    input.dataset.fact = secret.dataset.private = p.key;
+    groups.get(p.group).append(el("div", { className: "fact" },
+      el("label", {}, p.label + (found ? ` (${found.value}, from ${found.source})` : ""), input),
+      el("label", { className: "check" }, secret, "Private")));
+  }
+  $("#profile-form").replaceChildren(...[...groups].flatMap(([name, grid]) => [el("h3", { textContent: name }), grid]));
+  $("#extras").replaceChildren();
+  for (const f of result.facts) if (!presets.some(p => p.key === f.key)) addExtra(f);
+  savedProfile = JSON.stringify(readProfile());
+}
+function addExtra(fact = {}) {
+  const name = el("input", { placeholder: "Name, e.g. Student roll", value: fact.label ?? "", ariaLabel: "Name" });
+  const row = el("div", { className: "extra" }, name,
+    el("input", { placeholder: "Value", value: fact.value ?? "", ariaLabel: "Value" }),
+    el("label", { className: "check" }, el("input", { type: "checkbox", checked: fact.private ?? false }), "Private"),
+    el("button", { className: "danger", textContent: "Remove", onclick: () => row.remove() }));
+  $("#extras").append(row);
+  return name;
+}
+function readProfile() {
+  const facts = presets.map(p => ({ key: p.key, label: p.label, value: $(`[data-fact="${p.key}"]`).value.trim(),
+    private: $(`[data-private="${p.key}"]`).checked })).filter(f => f.value);
+  for (const row of $("#extras").children) {
+    const [name, value, secret] = row.querySelectorAll("input");
+    if (name.value.trim() || value.value.trim()) facts.push({ label: name.value, value: value.value, private: secret.checked });
+  }
+  return facts;
+}
+const profileDirty = () => presets.length > 0 && JSON.stringify(readProfile()) !== savedProfile;
+$("#add-extra").addEventListener("click", () => addExtra().focus());
+$("#profile-form").addEventListener("submit", e => e.preventDefault());
+$("#profile-person").addEventListener("change", e => {
+  if (profileDirty() && !confirm("Drop the unsaved profile changes?")) e.target.value = profilePerson;
+  else loadProfile();
+});
+$("#save-profile").addEventListener("click", e => run(e.target, async () => {
+  await api("/facts", { person: profilePerson, facts: readProfile() });
+  toast("Profile saved");
+  await loadProfile();
+}));
+
+// --- Vocabulary --------------------------------------------------------------------
+
+function removeButton(label, question, url, data) {
+  return el("button", { textContent: label, className: "danger", onclick: e => run(e.target, async () => {
+    if (!confirm(question)) return;
+    applyMeta((await api(url, { action: "remove", ...data })).meta);
+  }) });
+}
+function renderVocabulary() {
+  $("#types tbody").replaceChildren(...meta.doc_types.map(t => {
+    const label = el("input", { value: t.label, ariaLabel: "Label" }), category = el("select", { ariaLabel: "Category" });
+    const multi = el("input", { type: "checkbox", checked: t.multi_variant, ariaLabel: "Needs variant" });
+    fillSelect(category, meta.categories, t.category);
+    const save = el("button", { textContent: "Save", onclick: e => run(e.target, async () => {
+      applyMeta((await api("/doc-types", { action: "update", key: t.key, label: label.value, category: category.value, multi_variant: multi.checked })).meta);
+      toast("Type saved");
+    }) });
+    const remove = t.builtin ? null : removeButton("Remove", `Remove the type "${t.label}"? Saved records keep it.`, "/doc-types", { key: t.key });
+    return el("tr", {}, el("td", { textContent: t.key }), el("td", {}, label), el("td", {}, category), el("td", {}, multi),
+      el("td", {}, el("div", { className: "row" }, save, remove)));
+  }));
+  $("#fields tbody").replaceChildren(...meta.custom_fields_defined.map(f => el("tr", {},
+    el("td", { textContent: f.name }), el("td", { textContent: f.type }), el("td", { textContent: f.options.join(", ") }),
+    el("td", {}, removeButton("Remove", `Remove the field "${f.name}"? Saved values are kept.`, "/custom-field", { name: f.name })))));
+  $("#people").replaceChildren(...meta.persons.map(name => name === "self" ? el("span", { className: "badge", textContent: "Self" })
+    : removeButton(`${words(name)} ×`, `Remove "${name}" from the list of people?`, "/persons", { name })));
+}
+function onAdd(selector, url, read) {
+  $(selector).addEventListener("submit", e => {
+    e.preventDefault();
+    const f = e.target;
+    run(f.querySelector("button"), async () => {
+      const result = await api(url, { action: "add", ...read(f.elements) });
+      f.reset();
+      f.dispatchEvent(new Event("change"));
+      applyMeta(result.meta);
+      toast("Added");
+    });
+  });
+}
+onAdd("#add-type", "/doc-types", f => ({ key: f.key.value.trim(), label: f.label.value, category: f.category.value, multi_variant: f.multi_variant.checked }));
+onAdd("#add-field", "/custom-field", f => ({ name: f.name.value, type: f.type.value, options: splitList(f.options.value) }));
+onAdd("#add-person", "/persons", f => ({ name: f.name.value }));
+$("#add-field").addEventListener("change", e => { const f = e.currentTarget.elements; f.options.hidden = f.type.value !== "enum"; });
+
+// --- Start and quit ------------------------------------------------------------------
+
+$("#quit").addEventListener("click", e => {
+  if (!confirm("Quit the filing cabinet? Saved documents and waiting uploads are kept.")) return;
+  run(e.target, async () => {
+    await api("/quit", {});
+    document.body.replaceChildren(el("main", {}, el("div", { className: "panel" },
+      el("h2", { textContent: "The filing cabinet is closed" }), el("p", { textContent: "You can close this tab. Open start.vbs to use it again." }))));
+  });
+});
+run(null, async () => {
+  const [records, waiting] = await Promise.all([api("/records"), api("/drafts")]);
+  applyMeta(records.meta);
+  drafts = waiting.drafts;
+  if (drafts.length) openDraft(drafts[0]);
+  else if (records.total) showTab("library");
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fill this form</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header>
+  <strong>Fill this form</strong>
+  <select id="person" aria-label="Person"></select>
+</header>
+<p id="site"></p>
+<p id="message" role="status">Reading the page…</p>
+<div id="fields"></div>
+<footer id="footer" hidden>
+  <button id="fill"></button>
+  <label><input type="checkbox" id="show"> Show private values</label>
+</footer>
+<script src="matcher.js"></script>
+<script src="page.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>
