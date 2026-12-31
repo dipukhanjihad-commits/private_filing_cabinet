@@ -13,7 +13,11 @@ const Matcher = (() => {
   // rules out generic ones: "Name" under "Bank details" is the bank's, but "Gender" is still yours.
   const PEOPLE = new Set("father mother parent guardian spouse husband wife child sibling brother sister emergency referee reference sponsor supervisor agent witness nominee beneficiary".split(" "));
   const PLACES = new Set("employer company school college university institution bank".split(" "));
+  // Other exams and degrees. "GPA" under "SSC" must never get your university GPA.
+  const LEVELS = new Set("ssc hsc jsc psc dakhil alim master masters msc mba phd ielts toefl gre gmat sat pte duolingo trf".split(" "));
   const GENERIC = new Set("name address email phone number city state postal code country street line 1 2 town date".split(" "));
+  // Labels that say little without their heading: "Type" under "Vehicle" is not "Type" under "Visa".
+  const VAGUE = new Set([...GENERIC, ..."title status reason description amount category level remark remarks comment comments duration grade result score group relation relationship place issue expiry start end month year day specify code id first last other".split(" ")]);
   const PAGE_TITLE = /\b(form|application|apply|admissions?|registration|register|sign ?up|profile|portal)\b/i;
   const NOISE = new Set("a an and as at by enter for from full here if in is mandatory of on optional or per please provide required s shown the to type valid write your you applicant candidate personal present current residential details information".split(" "));
   const SAME = { no: "number", num: "number", nr: "number", tel: "phone", telephone: "phone", mobile: "phone", cell: "phone", cellphone: "phone",
@@ -31,27 +35,44 @@ const Matcher = (() => {
 
   const plain = text => String(text).normalize("NFKD").replace(/\p{Mn}/gu, m => /[\u0300-\u036f]/.test(m) ? "" : m).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 
-  function tokens(text) {
-    const spaced = String(text)
+  function tokens(text, exact = false) {
+    const kept = exact ? String(text) : String(text)
       .replace(/\([^)]*\)/g, " ")                                   // "(as in passport)"
-      .replace(/\b(as|exactly)\s+(shown|written|it appears|appears|per|in|on)\b.*$/i, " ")
-      .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/['’]s\b/g, " ");
-    return plain(spaced).split(" ").flatMap(t => (SAME[t] ?? t).split(" ")).filter(Boolean);
+      .replace(/\b(as|exactly)\s+(shown|written|it appears|appears|per|in|on)\b.*$/i, " ");
+    const spaced = kept.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/['’]s\b/g, " ");
+    const short = plain(spaced)
+      .replace(/\bhigher secondary( school)?( certificate)?\b/g, "hsc").replace(/\bsecondary school( certificate)?\b/g, "ssc")
+      .replace(/\b(roll|registration) (number|no)\b/g, "$1");
+    return short.split(" ").flatMap(t => (SAME[t] ?? t).split(" ")).filter(Boolean);
   }
   const meaningful = list => new Set(list.filter(t => !NOISE.has(t)));
 
   // The share of the field's words that the alias explains. 0 means "not this one".
-  function score(fieldTokens, section, labelled, alias) {
-    const wanted = meaningful(tokens(alias)), field = meaningful(fieldTokens);
+  function score(fieldTokens, section, labelled, alias, exact) {
+    const wanted = meaningful(tokens(alias, exact)), field = meaningful(fieldTokens);
     if (!wanted.size || !field.size) return 0;
     const around = new Set([...field, ...section]);
     for (const t of wanted) if (!around.has(t)) return 0;
     if (![...wanted].some(t => field.has(t))) return 0;
     for (const t of [...field, ...labelled]) if (QUALIFIERS.has(t) && !wanted.has(t)) return 0;
+    for (const t of [...field, ...labelled, ...section]) if (LEVELS.has(t) && !wanted.has(t)) return 0;
     const generic = [...wanted].every(t => GENERIC.has(t));
     for (const t of section) if (!wanted.has(t) && (PEOPLE.has(t) || generic && PLACES.has(t))) return 0;
     const explained = [...field].filter(t => wanted.has(t)).length / field.size;
     return explained + wanted.size * 0.01;  // the more specific alias wins a tie
+  }
+
+  // Names a question so that the same one is recognised on another form, whatever the word order:
+  // "Guardian's name" and "Name" under "Guardian details" are both "guardian name".
+  function question(field) {
+    const text = (field.label || field.placeholder).replace(/[\s*:]+$/, "").trim();
+    if (!/\p{L}/u.test(text)) return null;  // nothing a person could recognise it by
+    const own = meaningful(tokens(text, true));
+    const heading = PAGE_TITLE.test(field.section) ? "" : field.section.replace(/[\s*:]+$/, "").trim();
+    const vague = [...own].every(t => VAGUE.has(t));
+    const added = [...meaningful(tokens(heading, true))].filter(t => !own.has(t) && (vague || PEOPLE.has(t) || PLACES.has(t) || LEVELS.has(t)));
+    const signature = [...own, ...added].sort().join(" ") || plain(`${heading} ${text}`);
+    return { signature: signature.slice(0, 400), label: (added.length ? `${heading}: ${text}` : text).slice(0, 200) };
   }
 
   function datePart(list) {
@@ -60,8 +81,11 @@ const Matcher = (() => {
   }
 
   function bestFact(field, facts) {
+    const signature = question(field)?.signature;
+    const answered = signature && facts.find(f => f.signatures?.includes(signature));
+    if (answered) return { fact: answered, part: null, score: 2 };
     const hint = field.autocomplete.split(/\s+/).pop();
-    const section = PAGE_TITLE.test(field.section) ? new Set() : new Set([...meaningful(tokens(field.section))].filter(t => QUALIFIERS.has(t)));
+    const section = PAGE_TITLE.test(field.section) ? new Set() : new Set([...meaningful(tokens(field.section))].filter(t => QUALIFIERS.has(t) || LEVELS.has(t)));
     const labelled = tokens(field.label);
     const other = [...section, ...labelled].some(t => PEOPLE.has(t) || PLACES.has(t));
     if (AUTOCOMPLETE[hint] && !other && !/\b(billing|shipping)\b/.test(field.autocomplete)) {
@@ -72,17 +96,18 @@ const Matcher = (() => {
     let best = null;
     const sources = [[field.label, 1], [field.placeholder, 0.85], [field.name, 0.9], [field.htmlId, 0.85]];
     for (const [text, weight] of sources) {
-      const list = tokens(text);
-      if (!list.length) continue;
+      if (!tokens(text).length) continue;
       for (const fact of facts) {
+        // A detail that began as a form's question is worded by that form, so it has to fit more closely.
+        const list = tokens(text, fact.asked), least = fact.asked ? 0.66 : 0.5;
         const isDate = DATE.test(fact.value);
         const part = isDate ? datePart(list) : null;
         const words = part ? list.filter(t => t !== part) : [...list];
         // "Passport expiry" and the "Year" box of a birth date mean a date without saying so.
         if (isDate && (part || words.includes("expiry")) && !words.includes("date")) words.push("date");
         for (const alias of fact.aliases) {
-          const points = score(words, section, labelled, alias) * weight;
-          if (points >= 0.5 && points > (best?.score ?? 0)) best = { fact, part, score: points };
+          const points = score(words, section, labelled, alias, fact.asked) * weight;
+          if (points >= least && points > (best?.score ?? 0)) best = { fact, part, score: points };
         }
       }
     }
@@ -148,17 +173,23 @@ const Matcher = (() => {
     return { value, show: value };
   }
 
-  function bestDocument(field, documents) {
+  // `use` is the purpose picked in the popup, such as "scholarship". When several documents fit equally
+  // well, for example five CVs and no purpose, it picks none and leaves the choice to the person.
+  function bestDocument(field, documents, use = "") {
     const words = meaningful(tokens(`${field.label} ${field.name} ${field.htmlId}`));
     let best = null, top = 0;
     for (const doc of documents) {
-      const wanted = [...new Set([...meaningful(tokens(doc.label)), ...meaningful(tokens(doc.doc_type))])];
-      const type = [...meaningful(tokens(doc.doc_type))];
-      const typeHits = type.filter(t => words.has(t)).length;
-      const aliases = { resume_cv: ["cv", "resume"] }[doc.doc_type];
-      if (!(typeHits === type.length || aliases?.some(a => words.has(a)))) continue;
-      const points = typeHits + wanted.filter(t => words.has(t)).length * 0.1;
+      const type = [...meaningful(tokens(doc.doc_type))], variant = [...meaningful(tokens(doc.variant))];
+      const aliases = { resume_cv: ["cv", "resume"] }[doc.doc_type] ?? [];
+      const typed = type.every(t => words.has(t)) || aliases.some(a => words.has(a));
+      const named = variant.some(t => /\p{L}{3}/u.test(t)) && variant.every(t => words.has(t));  // "HSC certificate"
+      if (!typed && !named) continue;
+      let points = new Set([...type, ...variant].filter(t => words.has(t))).size + (named ? 0.5 : 0);
+      if (!doc.variant) points += 0.1;  // the main passport, not the one marked "Old"
+      if (use && doc.use_for === use) points += 0.5;
+      if (use && doc.use_for && doc.use_for !== use) points -= 0.3;
       if (points > top) { top = points; best = doc; }
+      else if (points === top) best = null;
     }
     return best;
   }
@@ -172,6 +203,6 @@ const Matcher = (() => {
     return null;
   }
 
-  return { bestFact, format, bestDocument, pickFile };
+  return { bestFact, question, format, bestDocument, pickFile };
 })();
 if (typeof module !== "undefined") module.exports = Matcher;

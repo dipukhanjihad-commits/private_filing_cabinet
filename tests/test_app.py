@@ -323,10 +323,125 @@ def test_profile_fill_and_ai_view(c):
     assert c.get("/ai?person=nobody").status_code == 404
 
 
+def test_sections_and_text_export(c):
+    body = "Code\tTitle\n\nCSE112\tComputer Fundamentals 🎓 বাংলা"
+    post(c, "/facts", person="self", facts=[
+        {"key": "full_name", "label": "Full name", "value": "Ayesha Khan"},
+        {"key": "national_id_number", "label": "National ID number", "value": "998877", "private": True},
+        {"label": "SSC roll", "value": "1234"}],
+        sections=[{"title": "Full transcript", "body": body}, {"title": "Test IDs", "body": "secret 55", "private": True},
+                  {"title": "", "body": ""}])
+    approve(c, doc_type="resume_cv", variant="April", use_for="visa")
+    assert [s["title"] for s in c.get("/facts").get_json()["sections"]] == ["Full transcript", "Test IDs"]
+
+    reply = c.get("/export/text")
+    text = reply.get_data().decode("utf-8")
+    assert "attachment" in reply.headers["Content-Disposition"] and "self_information.txt" in reply.headers["Content-Disposition"]
+    for part in ("# Ayesha Khan", "National ID number: 998877", "SSC roll: 1234", body, "secret 55", "RESUME_CV_"):
+        assert part in text
+    assert "998877" not in c.get("/export/text?person=mother").get_data(as_text=True)
+    assert c.get("/export/text?person=nobody").status_code == 404
+    assert c.get("/export/json").get_json(force=True)["sections"][0]["body"] == body
+
+    short = c.get("/ai").get_data(as_text=True)
+    assert "Full transcript; Test IDs" in short and "CSE112" not in short
+    assert "CSE112" in c.get("/ai?q=transcript").get_data(as_text=True)
+    assert "secret 55" not in c.get("/ai?q=test ids").get_data(as_text=True)
+
+    post(c, "/facts", person="self", facts=[])  # an older page that does not know sections must not erase them
+    assert len(c.get("/facts").get_json()["sections"]) == 2
+    for bad in ([{"title": "A", "body": ""}], [{"title": "", "body": "x"}], "x",
+                [{"title": "A", "body": "x"}, {"title": "a", "body": "y"}]):
+        post(c, "/facts", 400, person="self", facts=[], sections=bad)
+    assert len(c.get("/facts").get_json()["sections"]) == 2
+
+
+def test_fields_without_an_answer(c):
+    def ask(*fields, status=200, person="self"):
+        return post(c, "/asked", status, person=person, site="visa.example", fields=list(fields))
+
+    def fill():
+        data = c.get("/api/fill").get_json()
+        return {f["key"]: f for f in data["facts"]}, {b["key"]: b for b in data["blanks"]}
+
+    guardian = {"label": "Guardian's name", "signature": "guardian name"}
+    assert ask(guardian, {"label": "Eye colour", "signature": "colour eye", "options": ["Brown", "Black", "Brown", " "]},
+               {"key": "surname", "label": "Last name *", "signature": "last name"})["waiting"] == 3
+    assert ask(guardian)["waiting"] == 3  # the same question is stored once
+    waiting = {w["label"]: w for w in c.get("/facts").get_json()["waiting"]}
+    assert set(waiting) == {"Guardian's name", "Eye colour", "Surname"}
+    assert waiting["Eye colour"]["options"] == ["Brown", "Black"] and waiting["Eye colour"]["site"] == "visa.example"
+    assert c.get("/records").get_json()["waiting_counts"] == {"self": 3}
+    assert "Guardian" not in c.get("/ai").get_data(as_text=True)  # nothing to tell until it has an answer
+
+    key = waiting["Guardian's name"]["key"]
+    post(c, "/facts", person="self", facts=[{"key": key, "label": "My guardian", "value": "Rahim"},
+                                            {"key": "surname", "label": "Surname", "value": "Khan"}])
+    facts, blanks = fill()
+    assert facts[key]["signatures"] == ["guardian name"] and facts[key]["asked"]  # a new label keeps the link
+    assert facts["surname"]["signatures"] == ["last name"] and not facts["surname"]["asked"]
+    assert blanks["eye_colour"]["state"] == "waiting" and blanks["middle_name"]["state"] == "empty"
+
+    post(c, "/asked/dismiss", person="self", key="eye_colour")
+    assert c.get("/facts").get_json()["waiting"] == [] and fill()[1]["eye_colour"]["state"] == "dismissed"
+    ask({"key": "eye_colour", "label": "Eye colour", "signature": "colour eye"})  # ticked again in the extension
+    assert len(c.get("/facts").get_json()["waiting"]) == 1
+    post(c, "/facts", person="self", facts=[])  # an answer that is removed is asked for again
+    assert len(c.get("/facts").get_json()["waiting"]) == 3
+
+    ask({"label": "Eye colour", "signature": "colour eye left"})  # another question with the same words
+    assert "eye_colour_2" in fill()[1]
+    ask({"label": "অভিভাবকের নাম", "signature": "নাম অভিভাবকের"})
+    ask({"label": "x" * 500, "signature": "x"})
+    for bad in ({"label": "", "signature": "a"}, {"label": "a"}, {"label": "a", "signature": "a", "options": "x"}):
+        ask(bad, status=400)
+    ask(guardian, status=404, person="nobody")
+    post(c, "/asked/dismiss", 404, person="self", key="nope")
+    assert len(c.get("/export/json").get_json(force=True)["asked_fields"]) == 6
+
+    post(c, "/persons", action="add", name="Rahim")
+    ask(guardian, person="Rahim")
+    post(c, "/persons", action="remove", name="Rahim")  # questions alone do not keep a person
+    assert "Rahim" not in c.get("/records").get_json()["waiting_counts"]
+
+
+def test_use_for_picks_the_right_cv(c):
+    for variant, use in (("A", "Professional"), ("B", "europass"), ("C", "")):
+        approve(c, doc_type="resume_cv", variant=variant, use_for=use)
+    doc = approve(c, doc_type="passport")
+    assert doc["use_for"] == ""
+    post(c, f"/records/{doc['id']}/update", use_for="my  Own Use")
+    reply = c.get("/records?use=professional").get_json()
+    assert [d["variant"] for d in reply["documents"]] == ["A"] and "my own use" in reply["meta"]["uses"]
+    text = c.get("/ai?use=europass").get_data(as_text=True)
+    assert "resume_cv | B | europass" in text and "resume_cv | A" not in text and "passport |" in text
+    assert "resume_cv | A" in c.get("/ai?use=visa").get_data(as_text=True)  # nothing marked: show them all
+
+
+def test_ai_view_stays_short_with_many_documents(c):
+    for n in range(17):
+        approve(c, doc_type="invoice", variant=f"N{n}", use_for="visa" if n == 3 else "")
+    text = c.get("/ai").get_data(as_text=True)
+    assert "invoice: " in text and "N3 [visa]" in text and "N0" in text and ".pdf" not in text
+    assert "INVOICE_N5_" in c.get("/ai?q=invoice").get_data(as_text=True)
+
+
+def test_database_from_before_use_for_is_upgraded(c):
+    doc = approve(c, notes="old record")
+    with cabinet.db() as con:
+        con.execute("ALTER TABLE documents DROP COLUMN use_for")
+        con.execute("UPDATE meta SET value = '3' WHERE key = 'schema_version'")
+    cabinet.init_storage()
+    cabinet.init_storage()
+    kept = c.get(f"/records/{doc['id']}").get_json()["document"]
+    assert kept["notes"] == "old record" and kept["use_for"] == ""
+    assert c.get("/records").get_json()["meta"]["schema_version"] == cabinet.SCHEMA_VERSION
+
+
 def test_exports_and_restart(c):
     approve(c)
     data = json.loads(c.get("/export/json").data)
-    assert data["documents"][0]["doc_type"] == "passport" and data["meta"]["schema_version"] == 3
+    assert data["documents"][0]["doc_type"] == "passport" and data["meta"]["schema_version"] == cabinet.SCHEMA_VERSION
     cabinet.init_storage()
     assert len(c.get("/records").get_json()["documents"]) == 1
 

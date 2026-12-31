@@ -85,12 +85,18 @@ td .row { flex-wrap: nowrap; }
 .toast { padding: 11px 16px; border-radius: 6px; background: var(--accent); color: var(--accent-text); box-shadow: 0 3px 12px #0004; overflow-wrap: anywhere; }
 .toast.error { background: var(--danger); color: var(--panel); }
 dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); max-width: 480px; padding: 22px; }
+dialog.text { width: min(860px, 94vw); max-width: none; }
+.text pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 62vh; overflow: auto; margin: 12px 0 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font: 14px/1.5 Consolas, "Nirmala UI", monospace; }
+.waiting { display: grid; grid-template-columns: minmax(200px, 1fr) 1.4fr auto auto; gap: 8px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.waiting > div { overflow-wrap: anywhere; }
+.section { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin-bottom: 10px; }
+.section textarea { margin-top: 8px; min-height: 160px; }
 dialog::backdrop { background: #0007; }
 @media (max-width: 760px) {
   nav { flex-basis: 100%; order: 3; overflow-x: auto; }
   .previews { grid-template-columns: 1fr; }
   .previews > div { height: 380px; }
-  .extra { grid-template-columns: 1fr 1fr; }
+  .extra, .waiting { grid-template-columns: 1fr 1fr; }
 }
 </style>
 </head>
@@ -112,7 +118,10 @@ dialog::backdrop { background: #0007; }
     <span class="muted">PDF, JPG or PNG, up to 64 MB each. You can add many at once.</span></button>
   <input type="file" id="file-input" accept=".pdf,.jpg,.jpeg,.png" multiple hidden>
   <div class="panel" id="queue-panel" hidden>
-    <strong id="queue-title"></strong> <span class="muted small">Nothing is filed until you approve it.</span>
+    <div class="row spread">
+      <div><strong id="queue-title"></strong> <span class="muted small">Nothing is filed until you approve it.</span></div>
+      <button class="danger" id="discard-all">Discard all</button>
+    </div>
     <div class="queue" id="queue"></div>
   </div>
 
@@ -147,6 +156,7 @@ dialog::backdrop { background: #0007; }
     <form id="meta-form" class="grid" autocomplete="off">
       <label>Document type<select name="doc_type"></select></label>
       <label><span id="variant-label">Variant</span><input name="variant" maxlength="100" placeholder="2025-01, Employer A"></label>
+      <label>Use for<input name="use_for" maxlength="40" list="uses" placeholder="professional, scholarship"></label>
       <label>Person<select name="person"></select></label>
       <label>Attestation<select name="attestation"></select></label>
       <label>Issue date<input type="date" name="issue_date"></label>
@@ -171,6 +181,7 @@ dialog::backdrop { background: #0007; }
       <input id="search" type="search" class="grow" placeholder="Search names, numbers, tags, notes and document text" aria-label="Search">
       <select id="filter-type" class="auto" aria-label="Type"></select>
       <select id="filter-person" class="auto" aria-label="Person"></select>
+      <select id="filter-use" class="auto" aria-label="Use for"></select>
       <select id="filter-attestation" class="auto" aria-label="Attestation"></select>
       <label class="check"><input type="checkbox" id="filter-expiry"> Expired or expiring</label>
       <a class="button" href="/export/json">Export JSON</a><a class="button" href="/export/zip">Export ZIP</a>
@@ -178,16 +189,23 @@ dialog::backdrop { background: #0007; }
     <p class="notice" id="expiry-notice" hidden></p>
   </div>
   <div class="panel scroll">
-    <table id="library"><thead><tr><th>Type</th><th>Variant</th><th>Person</th><th>Attestation</th><th>Date</th><th>Files</th><th></th></tr></thead><tbody></tbody></table>
+    <table id="library"><thead><tr><th>Type</th><th>Variant</th><th>Use for</th><th>Person</th><th>Attestation</th><th>Date</th><th>Files</th><th></th></tr></thead><tbody></tbody></table>
     <p class="muted" id="library-empty" hidden></p>
   </div>
 </section>
 
 <section id="tab-profile" hidden>
+  <div class="panel" id="waiting-panel" hidden>
+    <h2>To fill in <span class="badge" id="waiting-count"></span></h2>
+    <p class="muted">Forms asked for these and you had no answer saved. Answer once, press Save, and the extension fills them next time.</p>
+    <div id="waiting"></div>
+    <div class="row end"><button class="primary" id="save-waiting">Save</button></div>
+  </div>
+  <p class="notice" id="waiting-others" hidden></p>
   <div class="panel">
     <div class="row spread">
       <div class="row"><h2>Details for filling forms</h2><select id="profile-person" class="auto" aria-label="Person"></select></div>
-      <button class="primary" id="save-profile">Save profile</button>
+      <div class="row"><a class="button" id="export-text">Download all as text</a><button class="primary" id="save-profile">Save profile</button></div>
     </div>
     <p class="muted">The browser extension fills forms from this page. Numbers, scores and dates on saved documents are added automatically.
       Tick <strong>Private</strong> to hide a value from AI assistants. The extension can still fill it.</p>
@@ -195,6 +213,11 @@ dialog::backdrop { background: #0007; }
     <h3>Other details</h3>
     <div id="extras"></div>
     <button id="add-extra">Add a detail</button>
+    <hr>
+    <h3>Sections</h3>
+    <p class="muted">Longer text, such as your transcript, work experience or projects.</p>
+    <div id="sections"></div>
+    <button id="add-section">Add a section</button>
   </div>
 </section>
 
@@ -237,6 +260,13 @@ dialog::backdrop { background: #0007; }
     <button value="">Cancel</button><button value="record">Remove record only</button><button value="files" class="danger">Delete files too</button>
   </div>
 </form></dialog>
+<dialog id="text-dialog" class="text" aria-labelledby="text-title">
+  <h3 id="text-title"></h3>
+  <div class="muted small" id="text-status"></div>
+  <pre id="text-body" tabindex="0"></pre>
+  <div class="row end"><button id="text-copy">Copy</button><button id="text-edit">Edit</button><button class="primary" id="text-close">Close</button></div>
+</dialog>
+<datalist id="uses"></datalist>
 <div id="toasts" role="status" aria-live="polite"></div>
 
 <script>
@@ -342,6 +372,7 @@ function applyMeta(next) {
   fillSelect($("#filter-person"), meta.persons, undefined, "Everyone");
   fillSelect($("#filter-attestation"), meta.attestations, undefined, "Any attestation");
   fillSelect($("#profile-person"), meta.persons);
+  showUses();
   fillSelect($("#add-type").category, meta.categories);
   renderCustomInputs();
   writeCustom(custom);
@@ -350,6 +381,10 @@ function applyMeta(next) {
   if (clean) savedForm = JSON.stringify(formState());
 }
 
+function showUses() {
+  fillSelect($("#filter-use"), meta.uses ?? [], undefined, "Any use");
+  $("#uses").replaceChildren(...(meta.uses ?? []).map(value => el("option", { value })));
+}
 function fillTypes() {
   const keep = form.doc_type.value;
   form.doc_type.replaceChildren(...meta.categories.map(category => el("optgroup", { label: words(category) },
@@ -395,7 +430,7 @@ function writeCustom(values) {
 
 // --- Details form --------------------------------------------------------------
 
-const PLAIN = ["variant", "person", "attestation", "issue_date", "expiry_date", "issuing_authority", "issuing_country", "notes"];
+const PLAIN = ["variant", "use_for", "person", "attestation", "issue_date", "expiry_date", "issuing_authority", "issuing_country", "notes"];
 
 function formState() {
   const raw = Object.fromEntries([...form.elements].filter(i => i.name).map(i => [i.name, i.value]));
@@ -462,6 +497,7 @@ async function uploadFiles(files) {
 }
 function renderQueue() {
   $("#queue-panel").hidden = !drafts.length;
+  $("#discard-all").hidden = drafts.length < 2;  // a single file has its own Discard button
   $("#queue-title").textContent = drafts.length === 1 ? "1 file waiting for review." : `${drafts.length} files waiting for review.`;
   $("#queue").replaceChildren(...drafts.map(d => {
     const button = el("button", { textContent: d.original_name, title: d.original_name, onclick: () => leaveWorkspace() && openDraft(d) });
@@ -591,6 +627,23 @@ function forgetDraft(id) {
   if (drafts.length) openDraft(drafts[0]);
 }
 
+$("#discard-all").addEventListener("click", e => run(e.target, async () => {
+  const all = [...drafts];  // files still uploading are not part of what was confirmed
+  if (!confirm(`Discard all ${all.length} waiting files? The uploaded copies will be deleted. Saved records are not affected.`)) return;
+  try {
+    for (const { draft_id: id } of all) {
+      await api("/discard", { draft_id: id });
+      drafts = drafts.filter(d => d.draft_id !== id);
+      unsaved.delete(id);
+      if (current?.id === id) closeWorkspace();
+    }
+    toast(`${all.length} files discarded`);
+  } finally {
+    renderQueue();
+    if (!current && drafts.length) openDraft(drafts[0]);
+  }
+}));
+
 $("#replace").addEventListener("click", () => {
   if (confirm("Replace this record's file? The old file is deleted and cannot be restored.")) $("#replace-input").click();
 });
@@ -610,10 +663,13 @@ $("#replace-input").addEventListener("change", e => {
 
 let searchNumber = 0;
 async function loadLibrary() {
-  const query = new URLSearchParams({ q: $("#search").value, type: $("#filter-type").value, person: $("#filter-person").value, attestation: $("#filter-attestation").value });
+  const query = new URLSearchParams({ q: $("#search").value, type: $("#filter-type").value, person: $("#filter-person").value, use: $("#filter-use").value, attestation: $("#filter-attestation").value });
   const mine = ++searchNumber;
   const result = await run(null, () => api(`/records?${query}`));
   if (!result || mine !== searchNumber) return;  // a newer search is already running
+  showWaitingCounts(result.waiting_counts);
+  meta.uses = result.meta.uses;  // saving a record can add a new one
+  showUses();
   const docs = result.documents.filter(d => !$("#filter-expiry").checked || (d.expiry && d.expiry.state !== "ok"));
   $("#library tbody").replaceChildren(...docs.map(libraryRow));
   $("#library").hidden = !docs.length;
@@ -629,14 +685,28 @@ function libraryRow(doc) {
   const expiry = doc.expiry && doc.expiry.state !== "ok" ? el("span", { className: `badge ${doc.expiry.state}`,
     textContent: doc.expiry.state === "expired" ? `expired ${doc.expiry_date}` : `expires in ${doc.expiry.days} days` }) : null;
   return el("tr", {},
-    el("td", { textContent: typeLabel(doc.doc_type), title: stem }), el("td", { textContent: doc.variant }),
+    el("td", { textContent: typeLabel(doc.doc_type), title: stem }), el("td", { textContent: doc.variant }), el("td", { textContent: words(doc.use_for ?? "") }),
     el("td", { textContent: words(doc.person) }), el("td", { textContent: words(doc.attestation) }),
     el("td", {}, doc.issue_date || "No date", " ", expiry),
     el("td", {}, link(pdf, "PDF"), " ", link(images[0], "IMG"), count > 1 ? ` ${count} pages` : null),
     el("td", {}, el("div", { className: "row" },
+      el("button", { textContent: "Text", title: "Show the text read by OCR", onclick: e => run(e.target, () => showText(doc.id)) }),
       el("button", { textContent: "Edit", onclick: e => run(e.target, () => openRecord(doc.id)) }),
       el("button", { textContent: "Delete", className: "danger", onclick: () => askDelete(doc) }))));
 }
+async function showText(id) {
+  const { document: doc } = await api(`/records/${id}`);
+  const { raw_text: text, engine_used: engine, confidence } = doc.ocr;
+  $("#text-title").textContent = [typeLabel(doc.doc_type), doc.variant, words(doc.person)].filter(Boolean).join(" · ");
+  $("#text-status").textContent = engine ? `${engine} · ${Math.round(confidence * 100)}% sure. Text read by OCR can have mistakes.` : "";
+  $("#text-body").textContent = text || "No text saved. Click Edit, then Run OCR.";
+  $("#text-copy").hidden = !text;
+  $("#text-copy").onclick = e => run(e.target, async () => { await navigator.clipboard.writeText(text); toast("Text copied"); });
+  $("#text-edit").onclick = e => { $("#text-dialog").close(); run(e.target, () => openRecord(id)); };
+  $("#text-dialog").showModal();
+  $("#text-body").scrollTop = 0;
+}
+$("#text-close").addEventListener("click", () => $("#text-dialog").close());
 function askDelete(doc) {
   const dialog = $("#delete-dialog");
   $("#delete-title").textContent = `Delete ${typeLabel(doc.doc_type)}${doc.variant ? ` "${doc.variant}"` : ""} (${words(doc.person)})?`;
@@ -652,7 +722,7 @@ function askDelete(doc) {
 }
 let typing;
 $("#search").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(loadLibrary, 200); });
-for (const id of ["#filter-type", "#filter-person", "#filter-attestation", "#filter-expiry"]) $(id).addEventListener("change", loadLibrary);
+for (const id of ["#filter-type", "#filter-person", "#filter-use", "#filter-attestation", "#filter-expiry"]) $(id).addEventListener("change", loadLibrary);
 
 // --- Profile -----------------------------------------------------------------------
 
@@ -677,39 +747,107 @@ async function loadProfile() {
   }
   $("#profile-form").replaceChildren(...[...groups].flatMap(([name, grid]) => [el("h3", { textContent: name }), grid]));
   $("#extras").replaceChildren();
-  for (const f of result.facts) if (!presets.some(p => p.key === f.key)) addExtra(f);
+  const asked = new Set(result.asked ?? []);
+  for (const f of result.facts) if (!presets.some(p => p.key === f.key)) addExtra(f, asked.has(f.key));
+  showWaiting(result.waiting ?? []);
+  showWaitingCounts(result.waiting_counts);
+  $("#sections").replaceChildren();
+  for (const s of result.sections ?? []) addSection(s);
+  $("#export-text").href = `/export/text?person=${encodeURIComponent(profilePerson)}`;
   savedProfile = JSON.stringify(readProfile());
 }
-function addExtra(fact = {}) {
+// Standard details (such as Surname) already have a box below, so their row here just writes into it.
+function showWaiting(list) {
+  $("#waiting-panel").hidden = !list.length;
+  $("#waiting-count").textContent = list.length;
+  $("#waiting").replaceChildren(...list.map((field, i) => {
+    const preset = presets.find(p => p.key === field.key), date = preset && field.key.includes("date");
+    const value = el("input", { type: date ? "date" : "text", ariaLabel: field.label, placeholder: field.options.length ? "Choose or type" : "" });
+    if (field.options.length && !date) value.setAttribute("list", `choices-${i}`);
+    const secret = el("input", { type: "checkbox", checked: preset ? $(`[data-private="${field.key}"]`).checked
+      : /passport|national id|\bnid\b|\btax\b|\btin\b|account|iban|social security|\bssn\b|birth (certificate|registration)/i.test(field.label) });
+    const row = el("div", { className: "waiting" },
+      el("div", {}, field.label, field.site ? el("div", { className: "muted small", textContent: `Asked by ${field.site}` }) : null),
+      el("div", {}, value, el("datalist", { id: `choices-${i}` }, ...field.options.map(o => el("option", { value: o })))),
+      el("label", { className: "check" }, secret, "Private"),
+      el("button", { textContent: "Not needed", title: "Remove from this list", onclick: e => run(e.target, async () => {
+        showWaitingCounts((await api("/asked/dismiss", { person: profilePerson, key: field.key })).waiting_counts);
+        row.remove();
+        $("#waiting-count").textContent = $("#waiting").children.length;
+        $("#waiting-panel").hidden = !$("#waiting").children.length;
+      }) }));
+    if (preset) {
+      value.addEventListener("input", () => { $(`[data-fact="${field.key}"]`).value = value.value; });
+      secret.addEventListener("change", () => { $(`[data-private="${field.key}"]`).checked = secret.checked; });
+    } else { row.dataset.key = field.key; row.dataset.label = field.label; }
+    return row;
+  }));
+}
+function showWaitingCounts(counts = {}) {
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  $("[data-tab=profile]").textContent = total ? `Profile (${total} to fill in)` : "Profile";
+  const others = Object.entries(counts).filter(([person]) => person !== profilePerson).map(([person, n]) => `${words(person)} (${n})`);
+  $("#waiting-others").hidden = !others.length;
+  $("#waiting-others").textContent = `Also waiting for answers: ${others.join(", ")}. Choose the person below to see them.`;
+}
+function addExtra(fact = {}, asked = false) {
   const name = el("input", { placeholder: "Name, e.g. Student roll", value: fact.label ?? "", ariaLabel: "Name" });
   const row = el("div", { className: "extra" }, name,
     el("input", { placeholder: "Value", value: fact.value ?? "", ariaLabel: "Value" }),
     el("label", { className: "check" }, el("input", { type: "checkbox", checked: fact.private ?? false }), "Private"),
     el("button", { className: "danger", textContent: "Remove", onclick: () => row.remove() }));
+  if (asked) row.dataset.key = fact.key;  // keeps the link to the form question, even if it is renamed here
   $("#extras").append(row);
   return name;
+}
+function addSection(section = {}) {
+  const title = el("input", { className: "grow", placeholder: "Title, e.g. Work experience", value: section.title ?? "", ariaLabel: "Section title", maxLength: 80 });
+  const box = el("div", { className: "section" },
+    el("div", { className: "row" }, title,
+      el("label", { className: "check" }, el("input", { type: "checkbox", checked: section.private ?? false }), "Private"),
+      el("button", { className: "danger", textContent: "Remove", onclick: () => box.remove() })),
+    el("textarea", { value: section.body ?? "", ariaLabel: "Section text" }));
+  $("#sections").append(box);
+  return title;
 }
 function readProfile() {
   const facts = presets.map(p => ({ key: p.key, label: p.label, value: $(`[data-fact="${p.key}"]`).value.trim(),
     private: $(`[data-private="${p.key}"]`).checked })).filter(f => f.value);
   for (const row of $("#extras").children) {
     const [name, value, secret] = row.querySelectorAll("input");
-    if (name.value.trim() || value.value.trim()) facts.push({ label: name.value, value: value.value, private: secret.checked });
+    if (name.value.trim() || value.value.trim()) facts.push({ key: row.dataset.key, label: name.value, value: value.value, private: secret.checked });
   }
-  return facts;
+  for (const row of $("#waiting").children) {
+    const [value, secret] = row.querySelectorAll("input");
+    if (row.dataset.key && value.value.trim()) facts.push({ key: row.dataset.key, label: row.dataset.label, value: value.value, private: secret.checked });
+  }
+  const sections = [...$("#sections").children].map(box => {
+    const [title, secret] = box.querySelectorAll("input");
+    return { title: title.value, body: box.querySelector("textarea").value, private: secret.checked };
+  });
+  return { facts, sections };
 }
 const profileDirty = () => presets.length > 0 && JSON.stringify(readProfile()) !== savedProfile;
 $("#add-extra").addEventListener("click", () => addExtra().focus());
+$("#add-section").addEventListener("click", () => addSection().focus());
+$("#export-text").addEventListener("click", e => {
+  if (!profileDirty()) return;
+  e.preventDefault();
+  toast("Save the profile first, so the file has your latest changes", true);
+});
 $("#profile-form").addEventListener("submit", e => e.preventDefault());
 $("#profile-person").addEventListener("change", e => {
   if (profileDirty() && !confirm("Drop the unsaved profile changes?")) e.target.value = profilePerson;
   else loadProfile();
 });
-$("#save-profile").addEventListener("click", e => run(e.target, async () => {
-  await api("/facts", { person: profilePerson, facts: readProfile() });
+for (const button of $$("#save-profile, #save-waiting")) button.addEventListener("click", e => run(e.target, async () => {
+  await api("/facts", { person: profilePerson, ...readProfile() });
   toast("Profile saved");
   await loadProfile();
 }));
+
+// Coming back from a form: show what the extension just saved.
+window.addEventListener("focus", () => { if (!$("#tab-profile").hidden && !profileDirty()) loadProfile(); });
 
 // --- Vocabulary --------------------------------------------------------------------
 
@@ -772,6 +910,8 @@ run(null, async () => {
   drafts = waiting.drafts;
   if (drafts.length) openDraft(drafts[0]);
   else if (records.total) showTab("library");
+  showWaitingCounts(records.waiting_counts);
+  if (location.hash === "#profile") showTab("profile");
 });
 </script>
 </body>

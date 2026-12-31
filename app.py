@@ -45,7 +45,7 @@ ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 # Fixed by the "key" in extension/manifest.json. No other extension may write here.
 EXTENSION_ORIGIN = "chrome-extension://cfndkkolpdpklllnhkopabdjnkmagcgo"
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 6
 MAX_UPLOAD = 64 * 1024 * 1024
 UPLOAD_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png"}
 RENDER_DPI = 200
@@ -63,6 +63,8 @@ ATTESTATIONS = ["original", "true_copy", "notarized", "attested", "apostilled", 
                 "ministry_attested", "certified"]
 TARGET_KINDS = ["application", "organization", "program", "project", "person", "other"]
 OCR_LANGUAGES = ["eng", "ben", "ben+eng", "hin", "ara", "fra", "spa", "deu", "rus", "chi_sim", "jpn"]
+# What a document is best used for. Suggestions only: any other word can be typed.
+USES = ["professional", "europass", "scholarship", "university", "visa"]
 FIELD_TYPES = ["string", "number", "date", "enum", "bool"]
 
 SEED_TYPES = {
@@ -104,13 +106,13 @@ FACT_PRESETS = [
     ("spouse_name", "Spouse's name", "Family", 0, ["spouse full name", "husband name", "wife name"]),
     ("email", "Email", "Contact", 0, ["email address", "e mail", "email id"]),
     ("phone", "Phone", "Contact", 0, ["phone number", "contact number", "whatsapp number"]),
-    ("address_line1", "Address line 1", "Present address", 0, ["street", "street address", "address 1"]),
-    ("address_line2", "Address line 2", "Present address", 0, ["address 2", "apartment"]),
-    ("city", "City", "Present address", 0, ["town"]),
-    ("state", "State / Division", "Present address", 0, ["state", "province", "division", "region"]),
-    ("postal_code", "Postal code", "Present address", 0, ["zip", "zip code", "postcode", "post code"]),
-    ("country", "Country", "Present address", 0, ["country of residence"]),
-    ("permanent_address", "Permanent address", "Present address", 0, []),
+    ("address_line1", "Address line 1", "Address", 0, ["street", "street address", "address 1"]),
+    ("address_line2", "Address line 2", "Address", 0, ["address 2", "apartment"]),
+    ("city", "City", "Address", 0, ["town"]),
+    ("state", "State / Division", "Address", 0, ["state", "province", "division", "region"]),
+    ("postal_code", "Postal code", "Address", 0, ["zip", "zip code", "postcode", "post code"]),
+    ("country", "Country", "Address", 0, ["country of residence"]),
+    ("permanent_address", "Permanent address", "Address", 0, []),
     ("passport_number", "Passport number", "ID numbers", 1, []),
     ("passport_issue_date", "Passport issue date", "ID numbers", 0, ["passport date of issue"]),
     ("passport_expiry_date", "Passport expiry date", "ID numbers", 0, ["passport date of expiry"]),
@@ -235,6 +237,14 @@ CREATE TABLE IF NOT EXISTS facts (
   person TEXT NOT NULL, key TEXT NOT NULL, label TEXT NOT NULL, value TEXT NOT NULL,
   private INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (person, key));
+CREATE TABLE IF NOT EXISTS sections (
+  person TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+  private INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (person, title));
+CREATE TABLE IF NOT EXISTS asked_fields (
+  person TEXT NOT NULL, key TEXT NOT NULL, label TEXT NOT NULL, options TEXT NOT NULL DEFAULT '[]',
+  site TEXT NOT NULL DEFAULT '', signatures TEXT NOT NULL DEFAULT '[]', dismissed INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (person, key));
 """
 JSON_COLUMNS = {"target", "reference_numbers", "scores", "tags", "custom", "files", "rotations", "ocr"}
 META_LISTS = {"categories": CATEGORIES, "persons": PERSONS, "attestations": ATTESTATIONS,
@@ -269,6 +279,9 @@ def init_storage():
     with db() as con:
         con.executescript(SCHEMA)
     with db(write=True) as con:
+        if "use_for" not in {r["name"] for r in con.execute("PRAGMA table_info(documents)")}:  # added in version 4
+            con.execute("ALTER TABLE documents ADD COLUMN use_for TEXT NOT NULL DEFAULT ''")
+        con.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (json.dumps(SCHEMA_VERSION),))
         if con.execute("SELECT 1 FROM meta LIMIT 1").fetchone():
             return
         values = {"schema_version": SCHEMA_VERSION, "created": now(), **META_LISTS}
@@ -290,6 +303,8 @@ def load_meta(con):
     meta["custom_fields_defined"] = [
         {"name": r["name"], "type": r["type"], "options": json.loads(r["options"])}
         for r in con.execute("SELECT * FROM custom_fields ORDER BY rowid")]
+    typed = [r[0] for r in con.execute("SELECT DISTINCT use_for FROM documents WHERE use_for != '' ORDER BY use_for")]
+    meta["uses"] = list(dict.fromkeys(USES + typed))
     return meta
 
 
@@ -641,6 +656,7 @@ def clean_metadata(con, data, existing=None):
         doc[name] = pick(name, default)
         if doc[name] not in allowed and doc[name] != old.get(name):
             raise ApiError(f"Unknown {name}")
+    doc["use_for"] = " ".join(text_value(pick("use_for"), "Use for", 40).lower().split())
     target = pick("target", {}) or {}
     if not isinstance(target, dict):
         raise ApiError("target must be an object")
@@ -879,6 +895,14 @@ def discard():
 # --- Records: search, edit, replace, delete ----------------------------------
 
 
+def for_use(docs, use):
+    """Answers "which CV?": a type that has documents marked for this use is narrowed to those documents."""
+    if not use:
+        return docs
+    marked = {d["doc_type"] for d in docs if d["use_for"] == use}
+    return [d for d in docs if d["use_for"] == use or d["doc_type"] not in marked]
+
+
 def find_docs(con, query="", **filters):
     """Every word must appear somewhere in the record. Filters are exact."""
     labels = {t["key"]: t["label"] for t in load_meta(con)["doc_types"]}
@@ -888,7 +912,7 @@ def find_docs(con, query="", **filters):
         if any(value and doc[name] != value for name, value in filters.items()):
             continue
         if words:
-            parts = [doc["doc_type"], labels.get(doc["doc_type"], ""), doc["variant"], doc["person"],
+            parts = [doc["doc_type"], labels.get(doc["doc_type"], ""), doc["variant"], doc["use_for"], doc["person"],
                      doc["attestation"], doc["target"]["name"], doc["issuing_authority"], doc["issuing_country"],
                      doc["issue_date"], doc["expiry_date"], doc["notes"], doc["files"]["stem"],
                      doc["ocr"]["raw_text"], *doc["tags"]]
@@ -915,13 +939,14 @@ def records():
     with db() as con:
         meta = load_meta(con)
         docs = find_docs(con, args.get("q", ""), doc_type=args.get("type"), person=args.get("person"),
-                         attestation=args.get("attestation"))
+                         attestation=args.get("attestation"), use_for=args.get("use"))
         everything = all_docs(con)
+        waiting = waiting_counts(con)
     for doc in docs:
         doc["expiry"] = expiry_state(doc)
         del doc["ocr"]["raw_text"]
     states = [expiry_state(d)["state"] for d in everything if d["expiry_date"]]
-    return ok(meta=meta, documents=docs, total=len(everything),
+    return ok(meta=meta, documents=docs, total=len(everything), waiting_counts=waiting,
               expired=states.count("expired"), expiring=states.count("soon"))
 
 
@@ -1097,9 +1122,10 @@ def persons():
                 raise ApiError("Unknown person", 404)
             if name == "self":
                 raise ApiError("\"self\" cannot be removed")
-            if con.execute("SELECT 1 FROM documents WHERE person = ? UNION SELECT 1 FROM facts WHERE person = ?",
-                           (name, name)).fetchone():
+            if con.execute("SELECT 1 FROM documents WHERE person = ? UNION SELECT 1 FROM facts WHERE person = ?"
+                           " UNION SELECT 1 FROM sections WHERE person = ?", (name, name, name)).fetchone():
                 raise ApiError(f"{name} still has documents or profile details", 409)
+            con.execute("DELETE FROM asked_fields WHERE person = ?", (name,))
             people.remove(name)
         else:
             raise ApiError("Unknown action")
@@ -1145,6 +1171,12 @@ def stored_facts(con, person):
         "SELECT key, label, value, private FROM facts WHERE person = ? ORDER BY position", (person,))]
 
 
+def stored_sections(con, person):
+    """Long texts that are not form fields, such as a transcript or work history."""
+    return [{**dict(r), "private": bool(r["private"])} for r in con.execute(
+        "SELECT title, body, private FROM sections WHERE person = ? ORDER BY position", (person,))]
+
+
 def all_facts(con, person):
     """The profile first, then whatever the documents add. A typed profile value always wins."""
     labels = {t["key"]: t["label"] for t in load_meta(con)["doc_types"]}
@@ -1152,6 +1184,27 @@ def all_facts(con, person):
     for key, fact in document_facts(con, person, labels).items():
         facts.setdefault(key, fact)
     return facts
+
+
+# Form fields the extension had no answer for. A row stays after it is answered: its signatures are how the
+# extension knows that the same question on another form has the same answer.
+
+
+def asked_fields(con, person):
+    return {r["key"]: {"key": r["key"], "label": r["label"], "options": json.loads(r["options"]), "site": r["site"],
+                       "signatures": json.loads(r["signatures"]), "dismissed": bool(r["dismissed"])}
+            for r in con.execute("SELECT * FROM asked_fields WHERE person = ? ORDER BY rowid", (person,))}
+
+
+def waiting_fields(con, person):
+    answered = all_facts(con, person)
+    return [a for a in asked_fields(con, person).values() if not a["dismissed"] and a["key"] not in answered]
+
+
+def waiting_counts(con):
+    people = [r[0] for r in con.execute("SELECT DISTINCT person FROM asked_fields WHERE dismissed = 0")]
+    counts = {person: len(waiting_fields(con, person)) for person in people}
+    return {person: count for person, count in counts.items() if count}
 
 
 def check_person(con, person):
@@ -1166,14 +1219,37 @@ def get_facts():
         person = check_person(con, request.args.get("person", "self"))
         labels = {t["key"]: t["label"] for t in load_meta(con)["doc_types"]}
         return ok(person=person, facts=stored_facts(con, person),
+                  sections=stored_sections(con, person),
+                  waiting=waiting_fields(con, person), waiting_counts=waiting_counts(con),
+                  asked=list(asked_fields(con, person)),
                   from_documents=list(document_facts(con, person, labels).values()),
                   presets=[{"key": k, "label": label, "group": group, "private": bool(private)}
                            for k, label, group, private, _ in FACT_PRESETS])
 
 
+def clean_sections(data):
+    items = data.get("sections")
+    if items is None:
+        return None
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        raise ApiError("sections must be a list of objects")
+    rows = {}
+    for item in items:
+        title = " ".join(text_value(item.get("title"), "Section title", 80).split())
+        body_text = text_value(item.get("body"), title or "Section", 100_000).replace("\r\n", "\n")
+        if not title and not body_text:
+            continue
+        if not title or not body_text:
+            raise ApiError(f"The section \"{title}\" has no text" if title else "Every section needs a title")
+        if title.casefold() in rows:
+            raise ApiError(f"The section \"{title}\" is listed twice")
+        rows[title.casefold()] = (data.get("person"), title, body_text, bool(item.get("private")), len(rows))
+    return list(rows.values())
+
+
 @app.post("/facts")
 def save_facts():
-    """Replace one person's whole profile with the submitted list."""
+    """Replace one person's whole profile with the submitted lists. Sections stay as they are if not sent."""
     data = body()
     if not isinstance(data.get("facts"), list):
         raise ApiError("facts must be a list")
@@ -1181,7 +1257,7 @@ def save_facts():
     for item in data["facts"]:
         if not isinstance(item, dict):
             raise ApiError("Each fact must be an object")
-        label = text_value(item.get("label"), "Label", 80)
+        label = text_value(item.get("label"), "Label", 200)
         value = text_value(item.get("value"), label or "Value", 2000)
         key = fact_key(text_value(item.get("key"), "Key", 80) or label)
         if not value:
@@ -1191,11 +1267,66 @@ def save_facts():
         if key in rows:
             raise ApiError(f"\"{label or key}\" is listed twice")
         rows[key] = (data.get("person"), key, label or humanize(key), value, bool(item.get("private")), len(rows))
+    sections = clean_sections(data)
     with db(write=True) as con:
         check_person(con, data.get("person"))
+        if sections is not None:
+            con.execute("DELETE FROM sections WHERE person = ?", (data["person"],))
+            con.executemany("INSERT INTO sections VALUES (?, ?, ?, ?, ?)", sections)
         con.execute("DELETE FROM facts WHERE person = ?", (data["person"],))
         con.executemany("INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?)", rows.values())
-        return ok(facts=stored_facts(con, data["person"]))
+        return ok(facts=stored_facts(con, data["person"]), sections=stored_sections(con, data["person"]))
+
+
+@app.post("/asked")
+def save_asked():
+    """The extension reports form fields it has no detail for. Only the question is stored, never what was typed."""
+    data = body()
+    items = data.get("fields")
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items) or len(items) > 300:
+        raise ApiError("fields must be a list of up to 300 objects")
+    site = text_value(data.get("site"), "Site", 260)
+    with db(write=True) as con:
+        person = check_person(con, data.get("person"))
+        asked, facts = asked_fields(con, person), all_facts(con, person)
+        for item in items:
+            label = " ".join(str(item.get("label") or "").split())[:200].strip()
+            signature = text_value(item.get("signature"), "Signature", 400)
+            options = item.get("options") or []
+            if not label or not signature or not isinstance(options, list):
+                raise ApiError("Every field needs a label, a signature and a list of options")
+            options = list(dict.fromkeys(" ".join(str(o).split())[:120] for o in options[:300] if str(o).strip()))
+            key = item.get("key")
+            if key not in asked and key not in PRESET_BY_KEY:  # otherwise the extension recognised the question
+                key = next((a["key"] for a in asked.values() if signature in a["signatures"]), None)
+            if not key:
+                base = key = fact_key(label)[:60].strip("_") or "field"
+                number = 2
+                while key in asked or key in facts or key in PRESET_BY_KEY:
+                    key, number = f"{base}_{number}", number + 1
+            row = asked.setdefault(key, {"key": key, "label": PRESET_BY_KEY[key][1] if key in PRESET_BY_KEY else label,
+                                         "options": [], "site": site, "signatures": []})
+            row["options"] = row["options"] or options
+            if signature not in row["signatures"]:
+                row["signatures"] = [*row["signatures"], signature][-50:]
+            row["dismissed"] = False
+            con.execute("INSERT INTO asked_fields VALUES (?, ?, ?, ?, ?, ?, 0) ON CONFLICT (person, key) DO UPDATE SET "
+                        "options = excluded.options, signatures = excluded.signatures, dismissed = 0",
+                        (person, key, row["label"], json.dumps(row["options"], ensure_ascii=False), row["site"],
+                         json.dumps(row["signatures"], ensure_ascii=False)))
+        return ok(waiting=len(waiting_fields(con, person)))
+
+
+@app.post("/asked/dismiss")
+def dismiss_asked():
+    """Not needed. The row is kept so that the extension does not offer it again."""
+    data = body()
+    with db(write=True) as con:
+        person = check_person(con, data.get("person"))
+        if not con.execute("UPDATE asked_fields SET dismissed = 1 WHERE person = ? AND key = ?",
+                           (person, text_value(data.get("key"), "Key", 80))).rowcount:
+            raise ApiError("That field is no longer on the list", 404)
+        return ok(waiting_counts=waiting_counts(con))
 
 
 # --- Form filling: the extension and Claude ----------------------------------
@@ -1208,6 +1339,7 @@ def fill_data():
         meta = load_meta(con)
         person = check_person(con, request.args.get("person", "self"))
         facts = all_facts(con, person)
+        asked = asked_fields(con, person)
         docs = [d for d in all_docs(con) if d["person"] == person]
 
     def value(key):
@@ -1223,19 +1355,28 @@ def fill_data():
             private = any(facts[p]["private"] for p in parts if p in facts)
             facts[key] = {"key": key, "label": label, "value": text, "private": private, "source": "profile"}
     aliases = {"full_address": ["address", "present address", "current address", "mailing address", "postal address"]}
-    for fact in facts.values():
+    # Questions without an answer yet: empty profile details, and fields saved from earlier forms.
+    blanks = {p[0]: {"key": p[0], "label": p[1], "state": "empty"} for p in FACT_PRESETS if p[0] not in facts}
+    for key, row in asked.items():
+        if key not in facts:
+            blanks[key] = {"key": key, "label": row["label"], "state": "dismissed" if row["dismissed"] else "waiting"}
+    for fact in [*facts.values(), *blanks.values()]:
         preset = PRESET_BY_KEY.get(fact["key"])
+        fact["signatures"] = asked[fact["key"]]["signatures"] if fact["key"] in asked else []
+        fact["asked"] = fact["key"] in asked and not preset
         fact["aliases"] = [fact["key"].replace("_", " "), fact["label"],
                            *(preset[4] if preset else aliases.get(fact["key"], []))]
     labels = {t["key"]: t["label"] for t in meta["doc_types"]}
-    return ok(person=person, persons=meta["persons"], facts=list(facts.values()), documents=[
+    return ok(person=person, persons=meta["persons"], uses=meta["uses"], facts=list(facts.values()),
+              blanks=[{**b, "value": ""} for b in blanks.values()], documents=[
         {"label": " ".join(filter(None, [labels.get(d["doc_type"], d["doc_type"]), d["variant"]])),
-         "doc_type": d["doc_type"], "pdf": d["files"]["pdf"], "images": d["files"]["images"]} for d in docs])
+         "doc_type": d["doc_type"], "variant": d["variant"], "use_for": d["use_for"], "pdf": d["files"]["pdf"], "images": d["files"]["images"]} for d in docs])
 
 
 @app.get("/ai")
 def ai_view():
     """A short plain-text view for an AI assistant. Private values are named but never shown."""
+    use = request.args.get("use", "").strip().lower()
     terms = [t.strip().casefold() for t in request.args.get("q", "").split(",") if t.strip()]
 
     def wanted(*texts):
@@ -1246,27 +1387,41 @@ def ai_view():
         person = check_person(con, request.args.get("person", "self"))
         stored = {f["key"] for f in stored_facts(con, person)}
         facts = all_facts(con, person).values()
+        sections = stored_sections(con, person)
         docs = [d for d in all_docs(con) if d["person"] == person]
-        active = {r[0] for r in con.execute("SELECT person FROM facts UNION SELECT person FROM documents")}
+        active = {r[0] for r in con.execute("SELECT person FROM facts UNION SELECT person FROM documents"
+                                          " UNION SELECT person FROM sections")}
     one_line = re.compile(r"\s*[\r\n]+\s*")
     others = [p for p in people if p in active and p != person]
     lines = [f"person: {person}" + (f" (others: {', '.join(others)}; use ?person=)" if others else ""),
              "[private] = value withheld; the user fills it with the Filing Cabinet extension.",
-             "Narrow with ?q=email,phone,passport", ""]
+             "Narrow with ?q=email,phone,passport and ?use=scholarship (picks the right CV or letter for that use).", ""]
     for fact in facts:
         repeated = fact["key"] not in stored and fact["key"].endswith(("_issue_date", "_expiry_date"))
         if not repeated and wanted(fact["key"].replace("_", " "), fact["key"], fact["label"]):
             value = "[private]" if fact["private"] else one_line.sub(", ", fact["value"])
             lines.append(f"{fact['key']}: {value}")
-    shown = [d for d in docs if wanted(d["doc_type"].replace("_", " "), d["doc_type"], d["variant"], *d["tags"])]
-    if shown:
-        lines += ["", f"documents in {STORAGE} (type | variant | issued | expires | file)"]
-        for d in shown[:40]:
-            lines.append(" | ".join([d["doc_type"], d["variant"] or "-", d["issue_date"] or "-",
+    if terms:
+        for section in sections:
+            if wanted(section["title"]):
+                lines += ["", f"## {section['title']}", "[private]" if section["private"] else section["body"]]
+    elif sections:  # long texts cost tokens, so name them and leave out their content
+        lines += ["", "sections (read one with ?q=title): " + "; ".join(s["title"] for s in sections)]
+    shown = for_use([d for d in docs if wanted(d["doc_type"].replace("_", " "), d["doc_type"], d["variant"],
+                                               d["use_for"], *d["tags"])], use)
+    if len(shown) > 15 and not terms:  # a long list costs tokens, so name the documents and leave out their files
+        lines += ["", "documents as type: variant [use]. For file names add ?q=resume_cv,passport"]
+        groups = {}
+        for d in shown:
+            name = d["variant"] or "(main)"
+            groups.setdefault(d["doc_type"], []).append(name + (f" [{d['use_for']}]" if d["use_for"] else ""))
+        lines += [f"{kind}: {'; '.join(names)}" for kind, names in groups.items()]
+    elif shown:
+        lines += ["", f"documents in {STORAGE} (type | variant | use | issued | expires | file)"]
+        for d in shown:
+            lines.append(" | ".join([d["doc_type"], d["variant"] or "-", d["use_for"] or "-", d["issue_date"] or "-",
                                      d["expiry_date"] or "-",
                                      f"{d['files']['stem']}.pdf/.{d['files']['image_format']}"]))
-        if len(shown) > 40:
-            lines.append(f"... {len(shown) - 40} more; narrow with ?q=")
     return Response("\n".join(lines) + "\n", mimetype="text/plain")
 
 
@@ -1284,7 +1439,45 @@ def stored_file(filename):
 def ledger(con):
     facts = [{**dict(r), "private": bool(r["private"])} for r in
              con.execute("SELECT person, key, label, value, private FROM facts ORDER BY person, position")]
-    return {"meta": load_meta(con), "facts": facts, "documents": all_docs(con)}
+    sections = [{**dict(r), "private": bool(r["private"])} for r in
+                con.execute("SELECT person, title, body, private FROM sections ORDER BY person, position")]
+    asked = [{"person": p, **row} for p in load_meta(con)["persons"] for row in asked_fields(con, p).values()]
+    return {"meta": load_meta(con), "facts": facts, "sections": sections, "asked_fields": asked,
+            "documents": all_docs(con)}
+
+
+@app.get("/export/text")
+def export_text():
+    """Everything about one person as a text file. It is for the user, so private values are included."""
+    with db() as con:
+        person = check_person(con, request.args.get("person", "self"))
+        labels = {t["key"]: t["label"] for t in load_meta(con)["doc_types"]}
+        facts = all_facts(con, person)
+        sections = stored_sections(con, person)
+        docs = [d for d in all_docs(con) if d["person"] == person]
+    groups = {}
+    for key, _, group, *_ in FACT_PRESETS:
+        if key in facts:
+            groups.setdefault(group, []).append(facts[key])
+    other = [f for f in facts.values() if f["key"] not in PRESET_BY_KEY]
+
+    def fact_lines(items):
+        return "\n".join(f"- {f['label']}: {re.sub(r'[ ]*[\r\n]+[ ]*', ', ', f['value'])}" for f in items)
+
+    parts = [(group, fact_lines(items)) for group, items in groups.items()]
+    parts += [(s["title"], s["body"]) for s in sections]
+    if other:
+        parts.append(("Other details", fact_lines(other)))
+    if docs:
+        parts.append(("Saved documents", "\n".join(
+            "- " + " | ".join(filter(None, [labels.get(d["doc_type"], humanize(d["doc_type"])), d["variant"],
+                                            d["use_for"] and f"use for: {d['use_for']}", d["files"]["pdf"]["filename"]]))
+            for d in docs)))
+    title = facts["full_name"]["value"] if "full_name" in facts else humanize(person)
+    text = f"# {title}\n\nSaved on {now()[:10]}\n" + "".join(
+        f"\n---\n\n## {number}. {name}\n\n{text}\n" for number, (name, text) in enumerate(parts, 1))
+    return send_file(io.BytesIO(text.encode("utf-8")), mimetype="text/plain", as_attachment=True,
+                     download_name=f"{person}_information.txt")
 
 
 def ledger_bytes(con):
