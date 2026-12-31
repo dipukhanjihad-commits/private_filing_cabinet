@@ -1,25 +1,50 @@
-.git
-.venv
-venv
-__pycache__
-*.pyc
-.pytest_cache
-node_modules
-dist
-build
-.next
-.cache
+# Python environments
+.venv/
+.venv-*/
+venv/
+env/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.cache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Built apps
+build/
+dist/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Editors and operating system
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db
+desktop.ini
 
-# Private data: never commit (this repo is public)
+# Your documents and data (never commit)
 cabinet.db
 cabinet.db-*
 storage/
+applications/
 records.json
-records.json.tmp
 *.zip
+*_information*.txt
 
 # OCR language data (downloaded, see README)
 tessdata/
-*.log
