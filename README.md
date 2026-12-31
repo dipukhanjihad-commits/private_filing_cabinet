@@ -60,4 +60,3 @@ Everything is in `cabinet.db` and `storage/`. Copy both to move or back up the a
 and unzip it here. The files are not encrypted, so anyone who can open this folder can read them.
 Git ignores them; keep it that way, because they hold your identity documents.
 
-Run the tests with `pip install pytest` and `python -m pytest tests`.
