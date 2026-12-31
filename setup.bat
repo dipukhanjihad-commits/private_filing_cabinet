@@ -1,6 +1,6 @@
 @echo off
-rem private_filing_cabinet: double-click for the menu, or run: startup.bat setup|run|build|clean
-rem "startup.bat clean /y" cleans without asking.
+rem private_filing_cabinet: double-click for the menu, or run: setup.bat setup|run|build|clean
+rem "setup.bat clean /y" cleans without asking.
 setlocal EnableExtensions
 cd /d "%~dp0" || exit /b 1
 title private_filing_cabinet
