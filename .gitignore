@@ -48,3 +48,6 @@ records.json
 
 # OCR language data (downloaded, see README)
 tessdata/
+
+# Built programs
+*.exe

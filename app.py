@@ -32,7 +32,10 @@ from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 # --- Configuration -----------------------------------------------------------
 
-APP_DIR = Path(__file__).resolve().parent
+# The built exe keeps its data next to itself; index.html is packed inside it.
+FROZEN = getattr(sys, "frozen", False)
+APP_DIR = Path(sys.executable if FROZEN else __file__).resolve().parent
+RESOURCES = Path(getattr(sys, "_MEIPASS", APP_DIR))
 HOME = Path(os.environ.get("CABINET_HOME", APP_DIR)).resolve()  # override used by the tests
 DB_PATH = HOME / "cabinet.db"
 STORAGE = HOME / "storage"
@@ -766,7 +769,7 @@ def send_path(path):
 
 @app.get("/")
 def index():
-    return Response((APP_DIR / "index.html").read_text(encoding="utf-8"), mimetype="text/html")
+    return Response((RESOURCES / "index.html").read_text(encoding="utf-8"), mimetype="text/html")
 
 
 @app.get("/ping")
@@ -1545,7 +1548,7 @@ def port_in_use():
 
 def fail(message):
     log.error(message)
-    if sys.platform == "win32" and Path(sys.executable).stem.lower() == "pythonw":
+    if sys.platform == "win32" and (FROZEN or Path(sys.executable).stem.lower() == "pythonw"):
         ctypes.windll.user32.MessageBoxW(0, message, "Private Filing Cabinet", 0x10)
     sys.exit(1)
 
